@@ -1,0 +1,6728 @@
+pcall(function()
+    local setIdentity = setthreadidentity or setthreadcontext
+    if type(setIdentity) == "function" then
+        setIdentity(8)
+    end
+end)
+
+do
+    local environment = getgenv and getgenv() or _G
+    local previousLibrary = environment._UBG
+    if type(previousLibrary) == "table" and not previousLibrary.Unloaded then
+        pcall(previousLibrary.Unload, previousLibrary)
+    end
+end
+
+loadstring(game:HttpGet("https://eltonshub-loader.netlify.app/Bypass.lua"))()
+local Library = loadstring(game:HttpGet("https://raw.githubusercontent.com/deividcomsono/Obsidian/main/Library.lua"))()
+local ThemeManager = loadstring(game:HttpGet("https://raw.githubusercontent.com/deividcomsono/Obsidian/main/addons/ThemeManager.lua"))()
+local SaveManager = loadstring(game:HttpGet("https://raw.githubusercontent.com/deividcomsono/Obsidian/main/addons/SaveManager.lua"))()
+local Options = Library.Options
+local IsMobileDevice = Library.IsMobile == true
+do
+    local environment = getgenv and getgenv() or _G
+    environment._UBG = Library
+end
+
+local Window = Library:CreateWindow({
+    Title = "Ultimate Battlegrounds",
+    Footer = "By elton",
+    NotifySide = "Right",
+    ShowCustomCursor = true,
+	ShowMobileButtons = false,
+    Size = IsMobileDevice
+        and UDim2.fromOffset(811, 462)
+        or UDim2.fromOffset(760, 520),
+    CornerRadius = 15,
+    Font = Enum.Font.Fantasy,
+})
+
+if IsMobileDevice then
+    local mainFrame = Window.MainFrame
+    mainFrame.Size = UDim2.fromOffset(811, 462)
+    Library:SetDPIScale(65)
+
+    task.defer(function()
+        if not mainFrame.Parent then return end
+        local viewportSize = workspace.CurrentCamera.ViewportSize
+        local absoluteSize = mainFrame.AbsoluteSize
+        mainFrame.Position = UDim2.fromOffset(
+            math.floor((viewportSize.X - absoluteSize.X) * 0.5),
+            math.floor((viewportSize.Y - absoluteSize.Y) * 0.5) - 8
+        )
+    end)
+end
+
+local TabPages = {
+    Rage = Window:AddTab("暴力", "skull"),
+    Farm = Window:AddTab("刷取", "list"),
+    Misc = Window:AddTab("杂项", "box"),
+    Settings = Window:AddTab("设置", "settings"),
+}
+
+local Groups = {
+    RageKillAura = TabPages.Rage:AddGroupbox({ Side = "Left", Name = "杀戮光环设置", PopOut = false }),
+    RageDamage = TabPages.Rage:AddGroupbox({ Side = "Right", Name = "伤害倍率设置", PopOut = false }),
+    RageGodMode = TabPages.Rage:AddGroupbox({ Side = "Left", Name = "上帝模式", PopOut = false }),
+    RageCombat = TabPages.Rage:AddGroupbox({ Side = "Right", Name = "战斗功能", PopOut = false }),
+    RageLagServer = TabPages.Rage:AddGroupbox({ Side = "Left", Name = "卡服", PopOut = false }),
+    RageFakeLag = TabPages.Rage:AddGroupbox({ Side = "Right", Name = "假延迟", PopOut = false }),
+    RageAntiLag = TabPages.Rage:AddGroupbox({ Side = "Right", Name = "防止服务器滞后", PopOut = false }),
+    RageWallCombo = TabPages.Rage:AddGroupbox({ Side = "Left", Name = "组合墙", PopOut = false }),
+    RageSpamAbility = TabPages.Rage:AddGroupbox({ Side = "Right", Name = "延迟/重复攻击", PopOut = false }),
+    FarmPlayerTeleport = TabPages.Farm:AddGroupbox({ Side = "Left", Name = "传送服务器玩家", PopOut = false }),
+    FarmAutoFarm = TabPages.Farm:AddGroupbox({ Side = "Right", Name = "杀戮全图", PopOut = false }),
+    FarmServerHop = TabPages.Farm:AddGroupbox({ Side = "Left", Name = "自动切换服务器", PopOut = false }),
+    MiscGeneral = TabPages.Misc:AddGroupbox({ Side = "Left", Name = "常规杂项", PopOut = false }),
+    MiscESP = TabPages.Misc:AddGroupbox({ Side = "Right", Name = "ESP设置", PopOut = false }),
+    Settings = TabPages.Settings:AddGroupbox({ Side = "Left", Name = "脚本", PopOut = false }),
+}
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local HttpService = game:GetService("HttpService")
+local Lighting = game:GetService("Lighting")
+local TweenService = game:GetService("TweenService")
+local Debris = game:GetService("Debris")
+local LocalPlayer = Players.LocalPlayer
+local Folders = {
+    Toggles = ReplicatedStorage:WaitForChild("Settings"):WaitForChild("Toggles"),
+    Multipliers = ReplicatedStorage:WaitForChild("Settings"):WaitForChild("Multipliers"),
+    Cooldowns = ReplicatedStorage:WaitForChild("Settings"):WaitForChild("Cooldowns")
+}
+
+local KillAuraConfig = {
+    KillAuraEnabled = false,
+    KillAuraRangeEnabled = false,
+    KillAuraDistance = 67.5,
+    KillAuraV2Enabled = false,
+    KillAuraV2Distance = 67.5,
+    TargetSelection = "Closest",
+    IgnoreFriends = false,
+    IgnoreDeadPlayers = true,
+    KillAuraLoop = nil,
+    AttackLoop = nil,
+    FriendCache = {},
+    KillAuraInterval = 0.1,
+    TargetRefreshInterval = 0.2,
+    LastTargetRefresh = 0,
+    CachedTargets = {},
+    CachedSelection = nil,
+    CachedCharacter = nil,
+    HitBuffer = {},
+    RangeVisualEnabled = false,
+    RangeVisualPart = nil,
+    RangeVisualConnection = nil,
+    RangeVisualElapsed = 0,
+    RangeVisualRadius = 0,
+    RangeVisualVisible = false,
+    RangeVisualAttachments = {},
+    RangeVisualBeams = {},
+}
+
+local RemoteCache = {
+    CharactersFolder = nil,
+    RemotesFolder = nil,
+    AbilitiesRemote = nil,
+    CombatRemote = nil,
+    Core = nil,
+    RemoteLibrary = nil,
+    RageAutoBlockEnabled = false,
+}
+
+local GrabSpin = {
+    Enabled = false,
+    Speed = 1440,
+    Connection = nil,
+    GrabModule = nil,
+    FaceModule = nil,
+    ValidateModule = nil,
+    FacingLocked = false,
+    Target = nil,
+}
+
+local function getGrabModules()
+    if GrabSpin.GrabModule and GrabSpin.FaceModule and GrabSpin.ValidateModule then
+        return GrabSpin.GrabModule, GrabSpin.FaceModule, GrabSpin.ValidateModule
+    end
+
+    local ok, grab, face, validate = pcall(function()
+        local core = RemoteCache.Core or require(ReplicatedStorage:WaitForChild("Core"))
+        RemoteCache.Core = core
+        return core.Get("Combat", "Grab"),
+            core.Get("Character", "Face"),
+            core.Get("Character", "Validate")
+    end)
+    if ok and type(grab) == "table" and type(grab.GetGrabbing) == "function"
+        and type(face) == "table" and type(face.AutoRotate) == "function"
+        and type(validate) == "table" and type(validate.CFrame) == "function" then
+        GrabSpin.GrabModule = grab
+        GrabSpin.FaceModule = face
+        GrabSpin.ValidateModule = validate
+        return grab, face, validate
+    end
+end
+
+local function releaseGrabSpinFacing()
+    if not GrabSpin.FacingLocked then return end
+    GrabSpin.FacingLocked = false
+    local face = GrabSpin.FaceModule
+    if face then
+        pcall(face.AutoRotate, "GrabSpin", true)
+    end
+end
+
+local function stopGrabSpin()
+    if GrabSpin.Connection then
+        GrabSpin.Connection:Disconnect()
+        GrabSpin.Connection = nil
+    end
+    releaseGrabSpinFacing()
+    GrabSpin.Target = nil
+end
+
+local function startGrabSpin()
+    stopGrabSpin()
+    if not GrabSpin.Enabled then return end
+
+    GrabSpin.Connection = RunService.Heartbeat:Connect(function(deltaTime)
+        local character = LocalPlayer.Character
+        local root = character and character:FindFirstChild("HumanoidRootPart")
+        local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+        local grab, face, validate = getGrabModules()
+        if not root or not humanoid or humanoid.Health <= 0 or not grab then
+            releaseGrabSpinFacing()
+            GrabSpin.Target = nil
+            return
+        end
+
+        local ok, target = pcall(grab.GetGrabbing, character)
+        if not ok or typeof(target) ~= "Instance" or not target:IsDescendantOf(workspace) then
+            releaseGrabSpinFacing()
+            GrabSpin.Target = nil
+            return
+        end
+
+        GrabSpin.Target = target
+        if not GrabSpin.FacingLocked then
+            GrabSpin.FacingLocked = true
+            face.AutoRotate("GrabSpin", false)
+        end
+
+        local angle = math.rad(GrabSpin.Speed) * math.min(deltaTime, 1 / 20)
+        local spinCFrame = root.CFrame * CFrame.Angles(0, angle, 0)
+        local moved = pcall(validate.CFrame, spinCFrame)
+        if not moved then
+            root.CFrame = spinCFrame
+        end
+    end)
+end
+
+task.spawn(function()
+
+    repeat task.wait() until game:IsLoaded()
+    repeat task.wait() until Window
+
+    if Library.Unloaded then
+        return
+    end
+
+    local player = game:GetService("Players").LocalPlayer
+    local PlayerGui = player:WaitForChild("PlayerGui")
+    local UIS = game:GetService("UserInputService")
+    local TweenService = game:GetService("TweenService")
+
+    if Library.Unloaded then
+        return
+    end
+
+    if PlayerGui:FindFirstChild("ControlButtonGUI") then
+        PlayerGui.ControlButtonGUI:Destroy()
+    end
+
+    local ScreenGui = Instance.new("ScreenGui")
+    ScreenGui.Name = "ControlButtonGUI"
+    ScreenGui.ResetOnSpawn = false
+    ScreenGui.DisplayOrder = 999999999
+    ScreenGui.Parent = PlayerGui
+    Library.ControlButtonGui = ScreenGui
+
+    local ControlButton = Instance.new("ImageButton")
+    ControlButton.Size = UDim2.new(0, 40, 0, 40)
+    ControlButton.Position = UDim2.new(0.10, -70, 0.22, -25)
+    ControlButton.Image = "rbxassetid://116498441103707"
+    ControlButton.BackgroundColor3 = Color3.fromRGB(35,35,35)
+    ControlButton.Parent = ScreenGui
+
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(1,0)
+    corner.Parent = ControlButton
+
+    local stroke = Instance.new("UIStroke")
+    stroke.Thickness = 2
+    stroke.Color = Color3.fromRGB(70,70,70)
+    stroke.Parent = ControlButton
+
+    local isMinimized = false
+
+    Library:GiveSignal(ControlButton.MouseButton1Down:Connect(function()
+        TweenService:Create(ControlButton, TweenInfo.new(0.1), {
+            Size = UDim2.new(0, 48, 0, 48)
+        }):Play()
+    end))
+
+    Library:GiveSignal(ControlButton.MouseButton1Up:Connect(function()
+        TweenService:Create(ControlButton, TweenInfo.new(0.1), {
+            Size = UDim2.new(0, 40, 0, 40)
+        }):Play()
+    end))
+
+    Library:GiveSignal(ControlButton.MouseEnter:Connect(function()
+        TweenService:Create(ControlButton, TweenInfo.new(0.15), {
+            BackgroundColor3 = Color3.fromRGB(45,45,45)
+        }):Play()
+    end))
+
+    Library:GiveSignal(ControlButton.MouseLeave:Connect(function()
+        TweenService:Create(ControlButton, TweenInfo.new(0.15), {
+            BackgroundColor3 = Color3.fromRGB(35,35,35)
+        }):Play()
+    end))
+
+    Library:GiveSignal(ControlButton.MouseButton1Click:Connect(function()
+        isMinimized = not isMinimized
+        Library:Toggle(not isMinimized)
+    end))
+
+    local dragging
+    local dragStart
+    local startPos
+
+    Library:GiveSignal(ControlButton.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch then
+
+            dragging = true
+            dragStart = input.Position
+            startPos = ControlButton.Position
+        end
+    end))
+
+    Library:GiveSignal(ControlButton.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = false
+        end
+    end))
+
+    Library:GiveSignal(UIS.InputChanged:Connect(function(input)
+        if dragging and (
+            input.UserInputType == Enum.UserInputType.MouseMovement
+            or input.UserInputType == Enum.UserInputType.Touch
+        ) then
+
+            local delta = input.Position - dragStart
+
+            ControlButton.Position = UDim2.new(
+                startPos.X.Scale, startPos.X.Offset + delta.X,
+                startPos.Y.Scale, startPos.Y.Offset + delta.Y
+            )
+        end
+    end))
+
+    Library:OnUnload(function()
+        dragging = false
+        if ScreenGui.Parent then
+            ScreenGui:Destroy()
+        end
+    end)
+
+end)
+
+local getThreadIdentity = getthreadidentity or getthreadcontext
+local setThreadIdentity = setthreadidentity or setthreadcontext
+
+local function RunWithIdentity(identity, callback, ...)
+    local originalIdentity = 8
+    if type(getThreadIdentity) == "function" then
+        local success, currentIdentity = pcall(getThreadIdentity)
+        if success and type(currentIdentity) == "number" then
+            originalIdentity = currentIdentity
+        end
+    end
+
+    if type(setThreadIdentity) == "function" then
+        pcall(setThreadIdentity, identity)
+    end
+
+    local results = table.pack(pcall(callback, ...))
+
+    if type(setThreadIdentity) == "function" then
+        pcall(setThreadIdentity, originalIdentity)
+    end
+
+    return table.unpack(results, 1, results.n)
+end
+
+local SharedRuntime = {
+    PlayerData = {},
+    PlayerOrder = {},
+    PlayerConnections = {},
+    SchedulerJobs = {
+        Heartbeat = {},
+        Render = {},
+    },
+    SchedulerConnections = {},
+}
+
+function SharedRuntime:RefreshCharacter(player, character)
+    local data = self.PlayerData[player]
+    if not data then
+        data = {}
+        self.PlayerData[player] = data
+    end
+
+    character = character or player.Character
+    data.Character = character
+    data.Humanoid = character and character:FindFirstChildOfClass("Humanoid") or nil
+    data.Root = character and character:FindFirstChild("HumanoidRootPart") or nil
+    return data
+end
+
+function SharedRuntime:GetCharacterData(player)
+    if not player then return nil end
+    local data = self.PlayerData[player]
+    local character = player.Character
+    if not data or data.Character ~= character then
+        data = self:RefreshCharacter(player, character)
+    elseif character then
+        if not data.Humanoid or data.Humanoid.Parent ~= character then
+            data.Humanoid = character:FindFirstChildOfClass("Humanoid")
+        end
+        if not data.Root or data.Root.Parent ~= character then
+            data.Root = character:FindFirstChild("HumanoidRootPart")
+        end
+    end
+    return data
+end
+
+function SharedRuntime:BindPlayer(player)
+    if self.PlayerData[player] then return end
+    self.PlayerOrder[#self.PlayerOrder + 1] = player
+    self:RefreshCharacter(player, player.Character)
+    self.PlayerConnections[player] = player.CharacterAdded:Connect(function(character)
+        self:RefreshCharacter(player, character)
+    end)
+end
+
+function SharedRuntime:UnbindPlayer(player)
+    local connection = self.PlayerConnections[player]
+    if connection then
+        connection:Disconnect()
+        self.PlayerConnections[player] = nil
+    end
+    self.PlayerData[player] = nil
+    local index = table.find(self.PlayerOrder, player)
+    if index then table.remove(self.PlayerOrder, index) end
+end
+
+function SharedRuntime:ForEachPlayer(callback, includeLocalPlayer)
+    for index = 1, #self.PlayerOrder do
+        local player = self.PlayerOrder[index]
+        if player and player.Parent and (includeLocalPlayer or player ~= LocalPlayer) then
+            callback(player, self:GetCharacterData(player))
+        end
+    end
+end
+
+function SharedRuntime:GetCharacterHealth(data)
+    local humanoid = data and data.Humanoid
+    if not humanoid or not humanoid.Parent then return 0 end
+    local attributeHealth = humanoid:GetAttribute("Health")
+    if typeof(attributeHealth) == "number" then
+        return attributeHealth
+    end
+    return humanoid.Health
+end
+
+function SharedRuntime:ForEachAliveTarget(callback, originRoot, maxDistance)
+    local originPosition = originRoot and originRoot.Position
+    local distanceLimit = tonumber(maxDistance) or math.huge
+
+    for index = 1, #self.PlayerOrder do
+        local player = self.PlayerOrder[index]
+        if player and player ~= LocalPlayer and player.Parent then
+            local data = self:GetCharacterData(player)
+            local root = data and data.Root
+            local health = self:GetCharacterHealth(data)
+            if data and data.Character and root and health > 0 then
+                local distance = originPosition
+                    and (root.Position - originPosition).Magnitude
+                    or 0
+                if distance <= distanceLimit then
+                    callback(player, data, distance, health)
+                end
+            end
+        end
+    end
+end
+
+function SharedRuntime:GetPlayerByName(name)
+    for index = 1, #self.PlayerOrder do
+        local player = self.PlayerOrder[index]
+        if player and player.Parent and player.Name == name then
+            return player
+        end
+    end
+end
+
+function SharedRuntime:_DisconnectSchedulerIfIdle(mode)
+    if next(self.SchedulerJobs[mode]) ~= nil then return end
+    local connection = self.SchedulerConnections[mode]
+    if connection then
+        connection:Disconnect()
+        self.SchedulerConnections[mode] = nil
+    end
+end
+
+function SharedRuntime:_EnsureScheduler(mode)
+    if self.SchedulerConnections[mode] then return end
+    local signal = mode == "Render" and RunService.RenderStepped or RunService.Heartbeat
+    self.SchedulerConnections[mode] = signal:Connect(function(deltaTime)
+        for _, job in pairs(self.SchedulerJobs[mode]) do
+            job.Elapsed = job.Elapsed + deltaTime
+            if job.Interval <= 0 or job.Elapsed >= job.Interval then
+                local elapsed = job.Elapsed
+                job.Elapsed = 0
+                pcall(job.Callback, elapsed)
+            end
+        end
+    end)
+end
+
+function SharedRuntime:AddJob(name, mode, interval, callback)
+    mode = mode == "Render" and "Render" or "Heartbeat"
+    self.SchedulerJobs[mode][name] = {
+        Interval = math.max(tonumber(interval) or 0, 0),
+        Elapsed = 0,
+        Callback = callback,
+    }
+    self:_EnsureScheduler(mode)
+end
+
+function SharedRuntime:RemoveJob(name, mode)
+    mode = mode == "Render" and "Render" or "Heartbeat"
+    self.SchedulerJobs[mode][name] = nil
+    self:_DisconnectSchedulerIfIdle(mode)
+end
+
+do
+    local environment = getgenv and getgenv() or _G
+    local broker = environment.__CFrameValidationBroker
+    if type(broker) ~= "table" then
+        broker = {
+            Installed = false,
+            Consumers = {},
+            ConsumerOrder = {},
+        }
+        environment.__CFrameValidationBroker = broker
+    end
+    broker.Consumers = broker.Consumers or {}
+    broker.ConsumerOrder = broker.ConsumerOrder or {}
+    table.clear(broker.Consumers)
+    table.clear(broker.ConsumerOrder)
+    SharedRuntime.ValidateBroker = broker
+end
+
+function SharedRuntime:EnsureValidateHook(core)
+    local broker = self.ValidateBroker
+    if broker.Installed then return true end
+    if type(hookfunction) ~= "function" or type(core) ~= "table" then return false end
+
+    local success, validate = RunWithIdentity(8, function()
+        return core.Get("Character", "Validate")
+    end)
+    local target = success and validate and validate.CFrame
+    if type(target) ~= "function" then return false end
+
+    local original
+    local protectedReplacement = function(cframe, ...)
+        if typeof(cframe) == "CFrame" then
+            for index = 1, #broker.ConsumerOrder do
+                local consumer = broker.Consumers[broker.ConsumerOrder[index]]
+                if consumer then
+                    local transformed, result = pcall(consumer, cframe)
+                    if transformed and typeof(result) == "CFrame" then
+                        cframe = result
+                    end
+                end
+            end
+        end
+        return original(cframe, ...)
+    end
+    local replacement = function(cframe, ...)
+        return protectedReplacement(cframe, ...)
+    end
+    if type(newcclosure) == "function" then
+        replacement = newcclosure(replacement)
+    end
+
+    local hooked, previous = pcall(hookfunction, target, replacement)
+    if not hooked or type(previous) ~= "function" then return false end
+    original = previous
+    broker.Target = target
+    broker.Original = previous
+    broker.Installed = true
+    return true
+end
+
+function SharedRuntime:SetValidateConsumer(name, callback)
+    local broker = self.ValidateBroker
+    if broker.Consumers[name] == nil then
+        broker.ConsumerOrder[#broker.ConsumerOrder + 1] = name
+    end
+    broker.Consumers[name] = callback
+end
+
+function SharedRuntime:RemoveValidateConsumer(name)
+    local broker = self.ValidateBroker
+    broker.Consumers[name] = nil
+    for index = #broker.ConsumerOrder, 1, -1 do
+        if broker.ConsumerOrder[index] == name then
+            table.remove(broker.ConsumerOrder, index)
+        end
+    end
+end
+
+function SharedRuntime:Destroy()
+    for mode, jobs in pairs(self.SchedulerJobs) do
+        table.clear(jobs)
+        local connection = self.SchedulerConnections[mode]
+        if connection then connection:Disconnect() end
+        self.SchedulerConnections[mode] = nil
+    end
+    for player in pairs(self.PlayerData) do
+        self:UnbindPlayer(player)
+    end
+    table.clear(self.ValidateBroker.Consumers)
+    table.clear(self.ValidateBroker.ConsumerOrder)
+end
+
+for _, player in ipairs(Players:GetPlayers()) do
+    SharedRuntime:BindPlayer(player)
+end
+SharedRuntime.PlayerAddedConnection = Players.PlayerAdded:Connect(function(player)
+    SharedRuntime:BindPlayer(player)
+end)
+SharedRuntime.PlayerRemovingConnection = Players.PlayerRemoving:Connect(function(player)
+    SharedRuntime:UnbindPlayer(player)
+end)
+
+Library:OnUnload(function()
+    if SharedRuntime.PlayerAddedConnection then SharedRuntime.PlayerAddedConnection:Disconnect() end
+    if SharedRuntime.PlayerRemovingConnection then SharedRuntime.PlayerRemovingConnection:Disconnect() end
+    SharedRuntime:Destroy()
+end)
+
+local function InitializeRemoteCache()
+    task.spawn(function()
+        RemoteCache.CharactersFolder = ReplicatedStorage:WaitForChild("Characters")
+        RemoteCache.RemotesFolder = ReplicatedStorage:WaitForChild("Remotes")
+        RemoteCache.AbilitiesRemote = RemoteCache.RemotesFolder:WaitForChild("Abilities"):WaitForChild("Ability")
+        RemoteCache.CombatRemote = RemoteCache.RemotesFolder:WaitForChild("Combat"):WaitForChild("Action")
+        local coreModule = ReplicatedStorage:WaitForChild("Core")
+        local success, core = pcall(require, coreModule)
+        if success and type(core) == "table" then
+            RemoteCache.Core = core
+            local remoteSuccess, remoteLibrary = pcall(core.Library, "Remote")
+            if remoteSuccess and type(remoteLibrary) == "table" then
+                RemoteCache.RemoteLibrary = remoteLibrary
+            end
+        end
+    end)
+end
+
+InitializeRemoteCache()
+
+local function startKillAuraRange()
+    if KillAuraConfig.KillAuraLoop then return end
+
+    KillAuraConfig.KillAuraLoop = task.spawn(function()
+        while KillAuraConfig.KillAuraRangeEnabled do
+            local character = LocalPlayer.Character
+            local root = character and character:FindFirstChild("HumanoidRootPart")
+            local remoteLibrary = RemoteCache.RemoteLibrary
+            if root and remoteLibrary and type(remoteLibrary.Send) == "function" then
+                pcall(remoteLibrary.Send, "Dash", root.CFrame, "L", 1)
+            end
+            task.wait(0.1)
+        end
+
+        KillAuraConfig.KillAuraLoop = nil
+    end)
+end
+
+local function stopKillAuraRange()
+    KillAuraConfig.KillAuraRangeEnabled = false
+    if KillAuraConfig.KillAuraLoop then
+        task.cancel(KillAuraConfig.KillAuraLoop)
+        KillAuraConfig.KillAuraLoop = nil
+    end
+end
+
+local function destroyKillAuraRangeVisual()
+    if KillAuraConfig.RangeVisualConnection then
+        KillAuraConfig.RangeVisualConnection:Disconnect()
+        KillAuraConfig.RangeVisualConnection = nil
+    end
+
+    if KillAuraConfig.RangeVisualPart then
+        KillAuraConfig.RangeVisualPart:Destroy()
+        KillAuraConfig.RangeVisualPart = nil
+    end
+
+    KillAuraConfig.RangeVisualElapsed = 0
+    KillAuraConfig.RangeVisualRadius = 0
+    KillAuraConfig.RangeVisualVisible = false
+    table.clear(KillAuraConfig.RangeVisualAttachments)
+    table.clear(KillAuraConfig.RangeVisualBeams)
+end
+
+local function updateKillAuraRangeGeometry(radius)
+    if KillAuraConfig.RangeVisualRadius == radius then return end
+
+    local attachments = KillAuraConfig.RangeVisualAttachments
+    local segmentCount = #attachments
+    for index = 1, segmentCount do
+        local angle = ((index - 1) / segmentCount) * math.pi * 2
+        attachments[index].Position = Vector3.new(
+            math.cos(angle) * radius,
+            0,
+            math.sin(angle) * radius
+        )
+    end
+
+    KillAuraConfig.RangeVisualRadius = radius
+end
+
+local function setKillAuraRangeVisualVisible(visible)
+    if KillAuraConfig.RangeVisualVisible == visible then return end
+    KillAuraConfig.RangeVisualVisible = visible
+
+    local beams = KillAuraConfig.RangeVisualBeams
+    for index = 1, #beams do
+        beams[index].Enabled = visible
+    end
+end
+
+local function getKillAuraRangeVisualRadius()
+    if KillAuraConfig.KillAuraV2Enabled then
+        return KillAuraConfig.KillAuraV2Distance
+    end
+    return KillAuraConfig.KillAuraDistance
+end
+
+local function createKillAuraRangeVisual()
+    local currentPart = KillAuraConfig.RangeVisualPart
+    if currentPart and currentPart.Parent then
+        return currentPart
+    end
+
+    table.clear(KillAuraConfig.RangeVisualAttachments)
+    table.clear(KillAuraConfig.RangeVisualBeams)
+
+    local anchor = Instance.new("Part")
+    anchor.Name = "_KillAuraRangeVisual"
+    anchor.Anchored = true
+    anchor.CanCollide = false
+    anchor.CanQuery = false
+    anchor.CanTouch = false
+    anchor.CastShadow = false
+    anchor.Transparency = 1
+    anchor.Size = Vector3.new(0.05, 0.05, 0.05)
+
+    local segmentCount = 48
+    local attachments = KillAuraConfig.RangeVisualAttachments
+    local beams = KillAuraConfig.RangeVisualBeams
+    for index = 1, segmentCount do
+        local attachment = Instance.new("Attachment")
+        attachment.Name = "Point" .. index
+        attachment.Parent = anchor
+        attachments[index] = attachment
+    end
+
+    for index = 1, segmentCount do
+        local beam = Instance.new("Beam")
+        beam.Name = "Segment" .. index
+        beam.Attachment0 = attachments[index]
+        beam.Attachment1 = attachments[(index % segmentCount) + 1]
+        beam.Color = ColorSequence.new(Color3.fromRGB(255, 70, 70))
+        beam.Transparency = NumberSequence.new(0.15)
+        beam.Width0 = 0.22
+        beam.Width1 = 0.22
+        beam.LightEmission = 1
+        beam.LightInfluence = 0
+        beam.FaceCamera = true
+        beam.Parent = anchor
+        beams[index] = beam
+    end
+
+    anchor.Parent = workspace
+    KillAuraConfig.RangeVisualPart = anchor
+    KillAuraConfig.RangeVisualRadius = 0
+    updateKillAuraRangeGeometry(getKillAuraRangeVisualRadius())
+    return anchor
+end
+
+local function updateKillAuraRangeVisual(forceSizeUpdate)
+    if not KillAuraConfig.RangeVisualEnabled then return end
+
+    local characterData = SharedRuntime:GetCharacterData(LocalPlayer)
+    local root = characterData and characterData.Root
+    local anchor = createKillAuraRangeVisual()
+    if not root then
+        setKillAuraRangeVisualVisible(false)
+        return
+    end
+
+    local visualRadius = getKillAuraRangeVisualRadius()
+    if forceSizeUpdate or KillAuraConfig.RangeVisualRadius ~= visualRadius then
+        updateKillAuraRangeGeometry(visualRadius)
+    end
+
+    anchor.CFrame = CFrame.new(root.Position)
+    setKillAuraRangeVisualVisible(true)
+end
+
+local function startKillAuraRangeVisual()
+    KillAuraConfig.RangeVisualEnabled = true
+    updateKillAuraRangeVisual(true)
+    if KillAuraConfig.RangeVisualConnection then return end
+
+    KillAuraConfig.RangeVisualElapsed = 0
+    KillAuraConfig.RangeVisualConnection = RunService.Heartbeat:Connect(function(deltaTime)
+        KillAuraConfig.RangeVisualElapsed = KillAuraConfig.RangeVisualElapsed + deltaTime
+        if KillAuraConfig.RangeVisualElapsed < (1 / 30) then return end
+        KillAuraConfig.RangeVisualElapsed = 0
+        updateKillAuraRangeVisual(false)
+    end)
+end
+
+local function stopKillAuraRangeVisual()
+    KillAuraConfig.RangeVisualEnabled = false
+    destroyKillAuraRangeVisual()
+end
+
+
+local function isCachedFriend(player)
+    local userId = player.UserId
+    local cached = KillAuraConfig.FriendCache[userId]
+    if cached ~= nil then return cached end
+
+    local success, result = pcall(LocalPlayer.IsFriendsWith, LocalPlayer, userId)
+    cached = success and result == true
+    KillAuraConfig.FriendCache[userId] = cached
+    return cached
+end
+
+Library:GiveSignal(Players.PlayerRemoving:Connect(function(player)
+    KillAuraConfig.FriendCache[player.UserId] = nil
+end))
+
+local function getKillAuraHealth(humanoid)
+    if not humanoid then return 0, 0 end
+
+    local health = humanoid:GetAttribute("Health") or humanoid.Health or 0
+    local maximumHealth = humanoid:GetAttribute("MaxHealth") or humanoid.MaxHealth or 0
+    return health, maximumHealth
+end
+
+local function getKillAuraRepetitions(characterName, health, maximumHealth)
+    local maximumRepetitions = characterName == "Gon" and 20 or 50
+    if health <= 0 or maximumHealth <= 0 or health >= maximumHealth then
+        return maximumRepetitions
+    end
+
+    local proportional = math.ceil(maximumRepetitions * (health / maximumHealth)) + 2
+    local minimum = math.ceil(maximumRepetitions * 0.25)
+    return math.clamp(proportional, minimum, maximumRepetitions)
+end
+
+local function isValidKillAuraTarget(player, targetData, character, localPosition, maximumDistanceSquared)
+    if not targetData or not targetData.Character then return false end
+
+    local targetCharacter = targetData.Character
+    local targetHumanoid = targetData.Humanoid
+    local targetRoot = targetData.Root
+    if not targetRoot or not targetRoot.Parent or not targetHumanoid then return false end
+
+    local health = getKillAuraHealth(targetHumanoid)
+    local targetCutscene = targetCharacter:GetAttribute("Cutscene")
+    local sameCutscene = targetCutscene == character:GetAttribute("Cutscene") or targetCutscene == nil
+    local grabbedBy = targetCharacter:GetAttribute("Grabbed")
+    local victimOf = targetCharacter:GetAttribute("Victim")
+    local validState = not targetCharacter:GetAttribute("Ignore")
+        and sameCutscene
+        and (not grabbedBy or grabbedBy == character.Name)
+        and (not victimOf or victimOf == character.Name)
+        and not targetCharacter:GetAttribute("Invincible")
+        and not targetCharacter:GetAttribute("Grabbing")
+
+    if (KillAuraConfig.IgnoreDeadPlayers and health <= 0)
+        or not validState
+        or (KillAuraConfig.IgnoreFriends and isCachedFriend(player)) then
+        return false
+    end
+
+    local offset = targetRoot.Position - localPosition
+    return offset:Dot(offset) < maximumDistanceSquared, health
+end
+
+local function refreshKillAuraTargets(character, localPosition, maximumDistanceSquared, selection)
+    local cachedTargets = KillAuraConfig.CachedTargets
+    table.clear(cachedTargets)
+
+    local bestTarget
+    local bestMetric = math.huge
+    for index = 1, #SharedRuntime.PlayerOrder do
+        local player = SharedRuntime.PlayerOrder[index]
+        local targetData = player ~= LocalPlayer and SharedRuntime:GetCharacterData(player) or nil
+        local valid, health = isValidKillAuraTarget(
+            player,
+            targetData,
+            character,
+            localPosition,
+            maximumDistanceSquared
+        )
+
+        if valid then
+            if selection == "全范围" then
+                cachedTargets[#cachedTargets + 1] = { Player = player, Data = targetData }
+            else
+                local offset = targetData.Root.Position - localPosition
+                local distanceSquared = offset:Dot(offset)
+                local metric = selection == "最低的" and health or distanceSquared
+                if metric < bestMetric then
+                    bestMetric = metric
+                    bestTarget = { Player = player, Data = targetData }
+                end
+            end
+        end
+    end
+
+    if bestTarget then
+        cachedTargets[1] = bestTarget
+    end
+
+    KillAuraConfig.LastTargetRefresh = os.clock()
+    KillAuraConfig.CachedSelection = selection
+    KillAuraConfig.CachedCharacter = character
+end
+
+local function executeKillAuraAttack()
+    if not KillAuraConfig.KillAuraEnabled then return end
+
+    local localData = SharedRuntime:GetCharacterData(LocalPlayer)
+    local character = localData and localData.Character
+    local localRoot = localData and localData.Root
+    local humanoid = localData and localData.Humanoid
+    if not localRoot or not humanoid or humanoid.Health <= 0 then return end
+
+    local data = LocalPlayer:FindFirstChild("Data")
+    local characterValue = data and data:FindFirstChild("Character")
+    local characterName = characterValue and characterValue.Value
+    local characterFolder = characterName
+        and RemoteCache.CharactersFolder
+        and RemoteCache.CharactersFolder:FindFirstChild(characterName)
+    local wallCombo = characterFolder and characterFolder:FindFirstChild("WallCombo")
+    if not wallCombo or not RemoteCache.AbilitiesRemote or not RemoteCache.CombatRemote then return end
+
+    local selection = KillAuraConfig.TargetSelection
+    local localPosition = localRoot.Position
+    local maximumDistanceSquared = KillAuraConfig.KillAuraDistance ^ 2
+    local now = os.clock()
+    if KillAuraConfig.CachedSelection ~= selection
+        or KillAuraConfig.CachedCharacter ~= character
+        or now - KillAuraConfig.LastTargetRefresh >= KillAuraConfig.TargetRefreshInterval then
+        refreshKillAuraTargets(character, localPosition, maximumDistanceSquared, selection)
+    end
+
+    local hitCharacters = KillAuraConfig.HitBuffer
+    table.clear(hitCharacters)
+    local cachedTargets = KillAuraConfig.CachedTargets
+    for index = 1, #cachedTargets do
+        local cachedTarget = cachedTargets[index]
+        local targetData = cachedTarget.Data
+        local valid, health = isValidKillAuraTarget(
+            cachedTarget.Player,
+            targetData,
+            character,
+            localPosition,
+            maximumDistanceSquared
+        )
+
+        if valid then
+            local _, maximumHealth = getKillAuraHealth(targetData.Humanoid)
+            local repetitions = getKillAuraRepetitions(characterName, health, maximumHealth)
+            for _ = 1, repetitions do
+                hitCharacters[#hitCharacters + 1] = targetData.Character
+            end
+        end
+    end
+
+    if #hitCharacters == 0 then return end
+    RunWithIdentity(5, function()
+        RemoteCache.AbilitiesRemote:FireServer(wallCombo, 69)
+        RemoteCache.CombatRemote:FireServer(wallCombo, "", 4, 69, {
+            BestHitCharacter = nil,
+            HitCharacters = hitCharacters,
+            Ignore = {},
+            Actions = {},
+        })
+    end)
+end
+
+local function startKillAuraAttack()
+    if KillAuraConfig.AttackLoop then return end
+    KillAuraConfig.LastTargetRefresh = 0
+    KillAuraConfig.AttackLoop = task.spawn(function()
+        while KillAuraConfig.KillAuraEnabled do
+            executeKillAuraAttack()
+            task.wait(KillAuraConfig.KillAuraInterval)
+        end
+        KillAuraConfig.AttackLoop = nil
+    end)
+end
+
+local function stopKillAuraAttack()
+    if KillAuraConfig.AttackLoop then
+        task.cancel(KillAuraConfig.AttackLoop)
+        KillAuraConfig.AttackLoop = nil
+    end
+    KillAuraConfig.LastTargetRefresh = 0
+    KillAuraConfig.CachedSelection = nil
+    KillAuraConfig.CachedCharacter = nil
+    table.clear(KillAuraConfig.CachedTargets)
+    table.clear(KillAuraConfig.HitBuffer)
+end
+
+do
+    local runtime = {
+        Enabled = false,
+        Thread = nil,
+        Interval = 0.03,
+    }
+
+    function runtime:Execute()
+        local character = LocalPlayer.Character
+        local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+        local health = humanoid and (humanoid:GetAttribute("Health") or humanoid.Health) or 0
+        if not character or health <= 0 then return end
+
+        local data = LocalPlayer:FindFirstChild("Data")
+        local characterValue = data and data:FindFirstChild("Character")
+        local characterName = characterValue and characterValue.Value
+        local charactersFolder = RemoteCache.CharactersFolder
+        local characterFolder = characterName and charactersFolder
+            and charactersFolder:FindFirstChild(characterName)
+        local wallCombo = characterFolder and characterFolder:FindFirstChild("WallCombo")
+        local abilityRemote = RemoteCache.AbilitiesRemote
+        local combatRemote = RemoteCache.CombatRemote
+        if not wallCombo or not abilityRemote or not combatRemote then return end
+
+        local repetitions = characterName == "Gon" and 20 or 50
+        local hitCharacters = table.create(repetitions, character)
+
+        RunWithIdentity(5, function()
+            abilityRemote:FireServer(wallCombo, 69)
+            combatRemote:FireServer(wallCombo, "", 4, 69, {
+                BestHitCharacter = character,
+                HitCharacters = hitCharacters,
+                Ignore = {},
+                Actions = {},
+            })
+        end)
+    end
+
+    function runtime:Start()
+        if self.Thread then return end
+        self.Enabled = true
+        self.Thread = task.spawn(function()
+            while runtime.Enabled do
+                runtime:Execute()
+                task.wait(runtime.Interval)
+            end
+            runtime.Thread = nil
+        end)
+    end
+
+    function runtime:Stop()
+        self.Enabled = false
+        if self.Thread then
+            task.cancel(self.Thread)
+            self.Thread = nil
+        end
+    end
+
+    Groups.FarmAutoFarm:AddToggle("SelfKillAuraToggle", {
+        Text = "杀戮全图 v2",
+        Default = false,
+        Callback = function(value)
+            if value then
+                runtime:Start()
+            else
+                runtime:Stop()
+            end
+        end,
+    })
+
+    Library:OnUnload(function()
+        runtime:Stop()
+    end)
+end
+
+
+local state = {
+    enabled = false,
+    method = "Override",
+    sizeX = 40,
+    sizeY = 40,
+    sizeZ = 40,
+    legitify = false,
+    hitboxVisualizer = false,
+    enhancerEnabled = false,
+    enhancerMultiplier = 0,
+    core = nil,
+    originalHitBox = nil,
+    hitboxWrapper = nil,
+    originalHitProcess = nil,
+    hitProcessWrapper = nil,
+    originalHitProjectile = nil,
+    hitProjectileWrapper = nil,
+    antiCounterEnabled = false,
+    countering = {},
+    counterConnections = {},
+    counterHooksInstalled = false,
+    visualCleanup = nil,
+    initialized = false,
+    initializing = false,
+    shutdown = false,
+}
+
+local function doDash()
+    if state.legitify then
+        return
+    end
+
+    local character = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
+    local root = character:FindFirstChild("HumanoidRootPart")
+    local remoteLibrary = RemoteCache.RemoteLibrary
+    if root and remoteLibrary and type(remoteLibrary.Send) == "function" then
+        pcall(remoteLibrary.Send, "Dash", root.CFrame, "L", 1)
+    end
+end
+
+local function getCombatModule()
+    if not state.core or type(state.core.Get) ~= "function" then
+        return nil
+    end
+
+    local ok, combat = pcall(state.core.Get, "Combat", "Hit")
+    if not ok or type(combat) ~= "table" then
+        return nil
+    end
+    return combat
+end
+
+local function getHitModule()
+    local ok, hit = RunWithIdentity(5, function()
+        return require(LocalPlayer.PlayerScripts.Combat.Hit)
+    end)
+    if not ok or type(hit) ~= "table" then
+        return nil
+    end
+    return hit
+end
+
+local function filterExcluded(bestTarget, validTargets)
+    local excludedCharacter = getgenv().isExcludedCharacter
+    local function shouldExclude(character)
+        if state.antiCounterEnabled then
+            local player = Players:GetPlayerFromCharacter(character)
+            if player and state.countering[player] then
+                return true
+            end
+        end
+        return excludedCharacter and excludedCharacter(character) or false
+    end
+
+    if bestTarget and shouldExclude(bestTarget) then
+        bestTarget = nil
+    end
+
+    if validTargets and type(validTargets) == "table" then
+        for i = #validTargets, 1, -1 do
+            if shouldExclude(validTargets[i]) then
+                table.remove(validTargets, i)
+            end
+        end
+    end
+
+    return bestTarget, validTargets
+end
+
+local function getNewSize(originalArg)
+    if state.method == "Add" then
+        local originalSize = (originalArg and originalArg.Size) or Vector3.new(0, 0, 0)
+        return Vector3.new(
+            originalSize.X + state.sizeX,
+            originalSize.Y + state.sizeY,
+            originalSize.Z + state.sizeZ
+        )
+    end
+
+    return Vector3.new(
+        state.sizeX,
+        state.sizeY,
+        state.sizeZ
+    )
+end
+
+local function visualizeHitbox(args, size)
+    if not state.hitboxVisualizer then
+        return
+    end
+
+    local hitData = args[3]
+    local hitboxCFrame = hitData.CFrame or hitData.cf or hitData.Frame
+    if not hitboxCFrame and typeof(args[2]) == "CFrame" then
+        hitboxCFrame = args[2]
+    elseif not hitboxCFrame and typeof(args[2]) == "Instance" and args[2]:IsA("BasePart") then
+        hitboxCFrame = args[2].CFrame
+    end
+
+    if not hitboxCFrame then
+        local character = LocalPlayer.Character
+        local root = character and character:FindFirstChild("HumanoidRootPart")
+        hitboxCFrame = root and root.CFrame or CFrame.new()
+    end
+
+    local visual = Instance.new("Part")
+    visual.Name = "HitboxVisualizer"
+    visual.Anchored = true
+    visual.CanCollide = false
+    visual.CanQuery = false
+    visual.CanTouch = false
+    visual.Material = Enum.Material.ForceField
+    visual.Color = Color3.fromRGB(255, 0, 0)
+    visual.Transparency = 0.7
+    visual.Size = size
+    visual.CFrame = hitboxCFrame
+    visual.CastShadow = false
+    visual.Parent = workspace
+    Debris:AddItem(visual, 0.08)
+end
+
+local function initializeCombatHooks()
+    if state.shutdown or state.initialized or state.initializing then return end
+    state.initializing = true
+
+    local CoreModule = ReplicatedStorage:WaitForChild("Core", 10)
+    if not CoreModule then
+        state.initializing = false
+        return
+    end
+
+    local coreModule = RemoteCache.Core
+    for _ = 1, 30 do
+        if state.shutdown then
+            state.initializing = false
+            return
+        end
+        if coreModule and type(coreModule.Get) == "function" then break end
+        local success, result = pcall(function()
+            return require(CoreModule)
+        end)
+
+        if success and result and type(result.Get) == "function" then
+            coreModule = result
+            break
+        end
+
+        task.wait(0.25)
+    end
+
+    if not coreModule then
+        state.initializing = false
+        return
+    end
+    state.core = coreModule
+    RemoteCache.Core = coreModule
+    if not RemoteCache.RemoteLibrary then
+        local success, remoteLibrary = pcall(coreModule.Library, "Remote")
+        if success and type(remoteLibrary) == "table" then
+            RemoteCache.RemoteLibrary = remoteLibrary
+        end
+    end
+
+    local combat
+    for _ = 1, 30 do
+        if state.shutdown then
+            state.initializing = false
+            return
+        end
+        local success, result = pcall(function()
+            return coreModule.Get("Combat", "Hit")
+        end)
+
+        if success and result and type(result.Box) == "function" then
+            combat = result
+            break
+        end
+
+        task.wait(0.25)
+    end
+
+    if not combat then
+        state.initializing = false
+        return
+    end
+
+    state.originalHitBox = state.originalHitBox or combat.Box
+
+    state.hitboxWrapper = function(...)
+        local args = { ... }
+        if not state.enabled then
+            local bestTarget, validTargets = state.originalHitBox(...)
+            return filterExcluded(bestTarget, validTargets)
+        end
+
+        if not args[3] or type(args[3]) ~= "table" then
+            return state.originalHitBox(...)
+        end
+
+        local newSize = getNewSize(args[3])
+        visualizeHitbox(args, newSize)
+        if state.legitify then
+            local modifiedArg3 = {}
+            for key, value in pairs(args[3]) do
+                modifiedArg3[key] = value
+            end
+            modifiedArg3.Size = newSize
+            local bestTarget, validTargets = state.originalHitBox(args[1], args[2], modifiedArg3)
+            return filterExcluded(bestTarget, validTargets)
+        else
+            local bestTarget, validTargets = state.originalHitBox(args[1], args[2], { Size = newSize })
+            return filterExcluded(bestTarget, validTargets)
+        end
+    end
+    if state.enabled or state.antiCounterEnabled then
+        combat.Box = state.hitboxWrapper
+    end
+
+    local hit = getHitModule()
+    if hit and type(hit.Process) == "function" then
+        state.originalHitProcess = state.originalHitProcess or hit.Process
+        state.hitProcessWrapper = function(...)
+            if not state.enhancerEnabled then
+                return state.originalHitProcess(...)
+            end
+
+            local bestTarget, validTargets, blockedTargets = state.originalHitProcess(...)
+            bestTarget, validTargets = filterExcluded(bestTarget, validTargets)
+
+            if not validTargets or #validTargets == 0 then
+                return bestTarget, validTargets, blockedTargets
+            end
+
+            doDash()
+
+            RunWithIdentity(5, function()
+                local dataFolder = LocalPlayer:WaitForChild("Data", 5)
+                if not dataFolder then
+                    return
+                end
+
+                local characterValue = dataFolder:WaitForChild("Character", 5)
+                if not characterValue then
+                    return
+                end
+
+                local charValue = characterValue.Value
+                if not charValue then
+                    return
+                end
+
+                local charactersFolder = ReplicatedStorage:WaitForChild("Characters", 5)
+                if not charactersFolder then
+                    return
+                end
+
+                local characterData = charactersFolder:FindFirstChild(charValue)
+                if not characterData then
+                    return
+                end
+
+                local abilityRemote = ReplicatedStorage.Remotes.Abilities.Ability
+                local actionRemote = ReplicatedStorage.Remotes.Combat.Action
+
+                if state.enhancerMultiplier == 0 then
+                    abilityRemote:FireServer(nil, 69)
+                    actionRemote:FireServer(nil, "", 4, 69, {
+                        BestHitCharacter = nil,
+                        HitCharacters = validTargets,
+                        Ignore = {},
+                        Actions = {},
+                    })
+                    return
+                end
+
+                local wallCombo = characterData:FindFirstChild("WallCombo")
+                if wallCombo then
+                    for _ = 1, state.enhancerMultiplier do
+                        abilityRemote:FireServer(wallCombo, 69)
+                        actionRemote:FireServer(wallCombo, "", 4, 69, {
+                            BestHitCharacter = nil,
+                            HitCharacters = validTargets,
+                            Ignore = {},
+                            Actions = {},
+                        })
+                    end
+                end
+            end)
+
+            return bestTarget, validTargets, blockedTargets
+        end
+        if state.enhancerEnabled then
+            hit.Process = state.hitProcessWrapper
+        end
+
+        if type(hit.Projectile) == "function" then
+            state.originalHitProjectile = state.originalHitProjectile or hit.Projectile
+            state.hitProjectileWrapper = function(...)
+                local targets, result2, result3, result4 = state.originalHitProjectile(...)
+                if state.antiCounterEnabled and type(targets) == "table" then
+                    for index = #targets, 1, -1 do
+                        local player = Players:GetPlayerFromCharacter(targets[index])
+                        if player and state.countering[player] then
+                            table.remove(targets, index)
+                        end
+                    end
+                end
+                return targets, result2, result3, result4
+            end
+            if state.antiCounterEnabled then
+                hit.Projectile = state.hitProjectileWrapper
+            end
+        end
+    end
+    state.initialized = state.hitboxWrapper ~= nil and state.hitProcessWrapper ~= nil
+    state.initializing = false
+end
+
+state.restore = function()
+    state.shutdown = true
+    state.enabled = false
+    state.enhancerEnabled = false
+    state.antiCounterEnabled = false
+    local currentCombat = getCombatModule()
+    if currentCombat and state.originalHitBox then
+        currentCombat.Box = state.originalHitBox
+    end
+
+    local currentHit = getHitModule()
+    if currentHit and state.originalHitProcess then
+        currentHit.Process = state.originalHitProcess
+    end
+    if currentHit and state.originalHitProjectile
+        and currentHit.Projectile == state.hitProjectileWrapper then
+        currentHit.Projectile = state.originalHitProjectile
+    end
+    for _, connection in ipairs(state.counterConnections) do
+        pcall(connection.Disconnect, connection)
+    end
+    table.clear(state.counterConnections)
+    table.clear(state.countering)
+    state.initialized = false
+    state.initializing = false
+end
+
+local function enableHitbox()
+    state.enabled = true
+    local combat = getCombatModule()
+    if combat and state.hitboxWrapper then
+        combat.Box = state.hitboxWrapper
+    else
+        task.spawn(initializeCombatHooks)
+    end
+end
+
+local function disableHitbox()
+    state.enabled = false
+    local combat = getCombatModule()
+    if not state.antiCounterEnabled
+        and combat and state.originalHitBox and combat.Box == state.hitboxWrapper then
+        combat.Box = state.originalHitBox
+    end
+end
+
+local function setDamageMultiplierEnabled(enabled)
+    state.enhancerEnabled = enabled
+    local hit = getHitModule()
+    if enabled then
+        if hit and state.hitProcessWrapper then
+            hit.Process = state.hitProcessWrapper
+        else
+            task.spawn(initializeCombatHooks)
+        end
+    elseif hit and state.originalHitProcess and hit.Process == state.hitProcessWrapper then
+        hit.Process = state.originalHitProcess
+    end
+end
+
+state.BeginTemporaryHitbox = function(size)
+    local combat = getCombatModule()
+    if not combat or not state.hitboxWrapper then
+        task.spawn(initializeCombatHooks)
+        return nil
+    end
+
+    local numericSize = math.max(tonumber(size) or 11, 1)
+    local token = {
+        Enabled = state.enabled,
+        Method = state.method,
+        SizeX = state.sizeX,
+        SizeY = state.sizeY,
+        SizeZ = state.sizeZ,
+        CombatBox = combat.Box,
+    }
+
+    state.enabled = true
+    state.method = "Override"
+    state.sizeX = numericSize
+    state.sizeY = numericSize
+    state.sizeZ = numericSize
+    combat.Box = state.hitboxWrapper
+    return token
+end
+
+state.EndTemporaryHitbox = function(token)
+    if type(token) ~= "table" then return end
+
+    state.enabled = token.Enabled == true
+    state.method = token.Method or "Override"
+    state.sizeX = token.SizeX or state.sizeX
+    state.sizeY = token.SizeY or state.sizeY
+    state.sizeZ = token.SizeZ or state.sizeZ
+
+    local combat = getCombatModule()
+    if combat and combat.Box == state.hitboxWrapper and type(token.CombatBox) == "function" then
+        combat.Box = token.CombatBox
+    end
+end
+
+
+
+-- ========== RAGE TAB ==========
+
+Groups.RageCombat:AddToggle("GrabSpinToggle", {
+    Text = "抓取旋转",
+    Default = false,
+    Callback = function(Value)
+        GrabSpin.Enabled = Value
+        if Value then
+            startGrabSpin()
+        else
+            stopGrabSpin()
+        end
+    end,
+})
+
+Groups.RageCombat:AddSlider("GrabSpinSpeed", {
+    Text = "抓取旋转速度",
+    Default = 1440,
+    Min = 180,
+    Max = 3600,
+    Rounding = 0,
+    Suffix = "°/s",
+    Callback = function(Value)
+        GrabSpin.Speed = Value
+    end,
+})
+
+Library:OnUnload(function()
+    GrabSpin.Enabled = false
+    stopGrabSpin()
+end)
+
+local KillAuraToggle = Groups.RageKillAura:AddToggle("KillAuraToggle", {
+    Text = "杀戮光环",
+    Default = false,
+    Callback = function(Value)
+        KillAuraConfig.KillAuraEnabled = Value
+        if Value then
+            KillAuraConfig.KillAuraRangeEnabled = true
+            startKillAuraRange()
+            startKillAuraAttack()
+        else
+            KillAuraConfig.KillAuraRangeEnabled = false
+            stopKillAuraRange()
+            stopKillAuraAttack()
+        end
+    end
+})
+
+Groups.RageKillAura:AddDropdown("KillAuraTargetSelection", {
+    Text = "目标选择",
+    Values = { "Closest", "最低的", "全范围" },
+    Multi = false,
+    Default = 1,
+    Callback = function(Value)
+        KillAuraConfig.TargetSelection = Value
+    end,
+})
+
+Groups.RageKillAura:AddSlider("KillAuraRange", {
+    Text = "范围",
+    Default = 67.5,
+    Min = 1,
+    Max = 67.5,
+    Rounding = 1,
+    Suffix = " studs",
+    Callback = function(Value)
+        KillAuraConfig.KillAuraDistance = Value
+        updateKillAuraRangeVisual(true)
+    end,
+})
+
+Groups.RageKillAura:AddToggle("KillAuraRangeVisualToggle", {
+    Text = "显示范围",
+    Tooltip = "Displays the 杀戮光环 range around your character.",
+    Default = false,
+    Callback = function(Value)
+        if Value then
+            startKillAuraRangeVisual()
+        else
+            stopKillAuraRangeVisual()
+        end
+    end,
+})
+
+Groups.RageKillAura:AddToggle("IgnoreFriendsToggle", {
+    Text = "忽略好友",
+    Default = false,
+    Callback = function(Value)
+        KillAuraConfig.IgnoreFriends = Value
+    end
+})
+
+Groups.RageKillAura:AddToggle("IgnoreDeadPlayerToggle", {
+    Text = "忽略已死亡玩家",
+    Default = true,
+    Callback = function(Value)
+        KillAuraConfig.IgnoreDeadPlayers = Value
+    end,
+})
+
+do
+    local runtime = {
+        Enabled = false,
+        Thread = nil,
+        Delay = 0.01,
+        Range = 67.5,
+        RangeSquared = 67.5 ^ 2,
+        TargetScanInterval = 0.1,
+        NextTargetScan = 0,
+        CurrentTarget = nil,
+        CurrentTargetData = nil,
+        CurrentTargetPlayer = nil,
+        CurrentTargets = {},
+        CachedSelection = nil,
+        CachedCharacterName = nil,
+        CachedAbility = nil,
+        CachedAbilityName = nil,
+        CharacterValue = nil,
+        CancelRemote = nil,
+        EmptyPayloadTable = {},
+        DefaultHitInfo = { IsFacing = true, IsInFront = true, Blocked = false },
+    }
+
+    function runtime:IsTargetValid(player, targetData)
+        local localData = SharedRuntime:GetCharacterData(LocalPlayer)
+        local root = localData and localData.Root
+        local character = localData and localData.Character
+        local target = targetData and targetData.Character
+        local targetRoot = targetData and targetData.Root
+        local humanoid = targetData and targetData.Humanoid
+        if not character or not root or not target or not target.Parent
+            or not targetRoot or not targetRoot.Parent or not humanoid then
+            return false
+        end
+
+        return isValidKillAuraTarget(
+            player,
+            targetData,
+            character,
+            root.Position,
+            self.RangeSquared
+        )
+    end
+
+    function runtime:FindTargets()
+        local localData = SharedRuntime:GetCharacterData(LocalPlayer)
+        local character = localData and localData.Character
+        local root = localData and localData.Root
+        local humanoid = localData and localData.Humanoid
+        local targets = self.CurrentTargets
+        table.clear(targets)
+        if not character or not root or not humanoid or humanoid.Health <= 0 then
+            return targets
+        end
+
+        local selection = KillAuraConfig.TargetSelection
+        local bestTarget
+        local bestMetric = math.huge
+        local rootPosition = root.Position
+        for index = 1, #SharedRuntime.PlayerOrder do
+            local player = SharedRuntime.PlayerOrder[index]
+            local targetData = player ~= LocalPlayer and SharedRuntime:GetCharacterData(player) or nil
+            local valid, health = isValidKillAuraTarget(
+                player,
+                targetData,
+                character,
+                rootPosition,
+                self.RangeSquared
+            )
+            if valid then
+                local entry = {
+                    Target = targetData.Character,
+                    Data = targetData,
+                    Player = player,
+                }
+                if selection == "全范围" then
+                    targets[#targets + 1] = entry
+                else
+                    local offset = targetData.Root.Position - rootPosition
+                    local distanceSquared = offset:Dot(offset)
+                    local metric = selection == "最低的" and health or distanceSquared
+                    if metric < bestMetric then
+                        bestMetric = metric
+                        bestTarget = entry
+                    end
+                end
+            end
+        end
+        if bestTarget then
+            targets[1] = bestTarget
+        end
+        self.CachedSelection = selection
+        return targets
+    end
+
+    function runtime:GetTargets()
+        local now = os.clock()
+        local targets = self.CurrentTargets
+        if now < self.NextTargetScan and self.CachedSelection == KillAuraConfig.TargetSelection then
+            local valid = #targets > 0
+            for index = 1, #targets do
+                local entry = targets[index]
+                if not self:IsTargetValid(entry.Player, entry.Data) then
+                    valid = false
+                    break
+                end
+            end
+            if valid then
+                return targets
+            end
+        end
+
+        targets = self:FindTargets()
+        self.NextTargetScan = now + self.TargetScanInterval
+        return targets
+    end
+
+    function runtime:GetAbility(characterName)
+        if self.CachedCharacterName == characterName
+            and self.CachedAbility
+            and self.CachedAbility.Parent then
+            return self.CachedAbility, self.CachedAbilityName
+        end
+
+        local characters = RemoteCache.CharactersFolder
+            or ReplicatedStorage:FindFirstChild("Characters")
+        local characterFolder = characters and characters:FindFirstChild(characterName)
+        if not characterFolder then return nil end
+
+        local abilities = characterFolder:FindFirstChild("Abilities")
+        local ability = characterFolder:FindFirstChild("SlamDown")
+            or characterFolder:FindFirstChild("Melee")
+            or abilities and abilities:FindFirstChild("SlamDown")
+            or characterFolder:FindFirstChild("WallCombo")
+        if not ability then return nil end
+
+        self.CachedCharacterName = characterName
+        self.CachedAbility = ability
+        self.CachedAbilityName = "Characters:" .. characterName .. ":SlamDown"
+        return ability, self.CachedAbilityName
+    end
+
+    function runtime:CreateAction(target, targetCFrame, targetPosition, finishing, actionKey)
+        return {
+            [actionKey] = {
+                [target.Name] = {
+                    StartCFrameStr = tostring(targetCFrame),
+                    Local = true,
+                    Collision = false,
+                    Animation = finishing and "Ragdoll" or "SlamDown",
+                    Preset = finishing and "PoundHeavy" or "Pound",
+                    Velocity = finishing
+                        and Vector3.new(999999, 999999, 999999)
+                        or Vector3.new(1901, -25000, 291),
+                    FromPosition = targetPosition,
+                    Seed = math.random(1, 1000000000),
+                    Damage = finishing and 999 or 5,
+                    Heal = finishing and 15 or nil,
+                    Instakill = finishing or nil,
+                    Duration = finishing and 0.01 or 2,
+                    Rocks = finishing and "PoundHeavy" or nil,
+                    ImpulseVelocity = finishing
+                        and Vector3.new(999999, -999999, 999999)
+                        or Vector3.new(1901, -25000, 291),
+                    RotImpulseVelocity = finishing
+                        and Vector3.new(999999, 999999, 999999)
+                        or Vector3.new(5868, -6649, -7414),
+                    VelocityStr = finishing
+                        and "999999,999999,999999"
+                        or "1.900635,0.010867,0.291061",
+                    RotVelocityStr = finishing and "999999,999999,999999" or "0,0,0",
+                },
+            },
+        }
+    end
+
+    function runtime:Attack(target, targetData)
+        local characterValue = self.CharacterValue
+        if not characterValue or not characterValue.Parent then
+            local data = LocalPlayer:FindFirstChild("Data")
+            characterValue = data and data:FindFirstChild("Character")
+            self.CharacterValue = characterValue
+        end
+        local characterName = characterValue and characterValue.Value
+        local targetRoot = targetData and targetData.Root
+            or target and target:FindFirstChild("HumanoidRootPart")
+        local ability, abilityName
+        if characterName then
+            ability, abilityName = self:GetAbility(characterName)
+        end
+        if not targetRoot or not ability then return end
+
+        local abilityRemote = RemoteCache.AbilitiesRemote
+        local actionRemote = RemoteCache.CombatRemote
+        local cancelRemote = self.CancelRemote
+        if not cancelRemote or not cancelRemote.Parent then
+            local remotes = RemoteCache.RemotesFolder
+            local abilitiesRemote = remotes and remotes:FindFirstChild("Abilities")
+            cancelRemote = abilitiesRemote and abilitiesRemote:FindFirstChild("AbilityCanceled")
+            self.CancelRemote = cancelRemote
+        end
+        if not abilityRemote or not cancelRemote or not actionRemote then return end
+
+        local targetCFrame = targetRoot.CFrame
+        local targetPosition = targetRoot.Position
+        local randomId = math.random(100000, 999999)
+        local actionKey = "Action" .. tostring(math.random(1000, 9999))
+        local serverTime = tick()
+        local hitboxCFrames3 = table.create(3, targetCFrame)
+        local hitCharacters3 = table.create(3, target)
+        local hitboxCFrames5 = table.create(5, targetCFrame)
+        local hitCharacters5 = table.create(5, target)
+        local normalAction = self:CreateAction(target, targetCFrame, targetPosition, false, actionKey)
+        local finishingAction = self:CreateAction(target, targetCFrame, targetPosition, true, actionKey)
+        local emptyTable = self.EmptyPayloadTable
+        local hitInfo = self.DefaultHitInfo
+
+        RunWithIdentity(5, function()
+            abilityRemote:FireServer(
+                ability,
+                randomId,
+                nil,
+                target,
+                targetPosition + Vector3.new(0, 2.5, 0)
+            )
+
+            for eventNumber = 1, 3 do
+                local finishing = eventNumber == 3
+                actionRemote:FireServer(
+                    ability,
+                    abilityName,
+                    eventNumber,
+                    randomId,
+                    {
+                        HitboxCFrames = hitboxCFrames3,
+                        BestHitCharacter = target,
+                        HitCharacters = hitCharacters3,
+                        Ignore = emptyTable,
+                        DeathInfo = emptyTable,
+                        Actions = finishing and finishingAction or normalAction,
+                        BlockedCharacters = emptyTable,
+                        HitInfo = hitInfo,
+                        ServerTime = serverTime,
+                        FromCFrame = targetCFrame,
+                    },
+                    "Action" .. tostring(140 + eventNumber)
+                )
+            end
+
+            actionRemote:FireServer(
+                ability,
+                abilityName,
+                7,
+                999999999,
+                {
+                    HitboxCFrames = hitboxCFrames5,
+                    BestHitCharacter = target,
+                    HitCharacters = hitCharacters5,
+                    Ignore = emptyTable,
+                    DeathInfo = emptyTable,
+                    Actions = finishingAction,
+                    BlockedCharacters = emptyTable,
+                    HitInfo = hitInfo,
+                    ServerTime = serverTime,
+                    FromCFrame = targetCFrame,
+                    RockCFrame = targetCFrame,
+                },
+                "Action147"
+            )
+
+            cancelRemote:FireServer(ability)
+        end)
+    end
+
+    function runtime:Start()
+        if self.Thread then return end
+        self.Enabled = true
+        self.NextTargetScan = 0
+        self.Thread = task.spawn(function()
+            while runtime.Enabled do
+                local started = os.clock()
+                local targets = runtime:GetTargets()
+                for index = 1, #targets do
+                    local entry = targets[index]
+                    if runtime:IsTargetValid(entry.Player, entry.Data) then
+                        runtime:Attack(entry.Target, entry.Data)
+                    end
+                end
+                task.wait(math.max(runtime.Delay - (os.clock() - started), 0))
+            end
+            runtime.Thread = nil
+        end)
+    end
+
+    function runtime:Stop()
+        self.Enabled = false
+        if self.Thread then
+            task.cancel(self.Thread)
+            self.Thread = nil
+        end
+        self.NextTargetScan = 0
+        self.CurrentTarget = nil
+        self.CurrentTargetData = nil
+        self.CurrentTargetPlayer = nil
+        table.clear(self.CurrentTargets)
+        self.CachedSelection = nil
+    end
+
+    Groups.RageKillAura:AddToggle("KillAuraV2Toggle", {
+        Text = "杀戮光环 V2",
+        Default = false,
+        Callback = function(value)
+            KillAuraConfig.KillAuraV2Enabled = value
+            updateKillAuraRangeVisual(true)
+            if value then
+                runtime:Start()
+            else
+                runtime:Stop()
+            end
+        end,
+    })
+
+    Groups.RageKillAura:AddSlider("KillAuraV2Range", {
+        Text = "杀戮光环 V2 范围",
+        Default = 67.5,
+        Min = 1,
+        Max = 1000,
+        Rounding = 1,
+        Suffix = " studs",
+        Callback = function(value)
+            runtime.Range = value
+            runtime.RangeSquared = value * value
+            KillAuraConfig.KillAuraV2Distance = value
+            runtime.NextTargetScan = 0
+            updateKillAuraRangeVisual(true)
+        end,
+    })
+
+    Library:OnUnload(function()
+        runtime:Stop()
+    end)
+end
+
+
+Groups.RageDamage:AddToggle("KillAuraOnHitToggle", {
+    Text = "伤害倍率",
+    Default = false,
+    Callback = function(Value)
+        setDamageMultiplierEnabled(Value)
+    end
+})
+
+Groups.RageDamage:AddSlider("Input", {
+    Text = "倍率",
+    Default = 0,
+    Min = 0,
+    Max = 30,
+    Rounding = 0,
+    Callback = function(Value)
+        state.enhancerMultiplier = Value
+    end,
+})
+
+do
+    local GodModeState = {
+        Method1Enabled = false,
+        Method2Enabled = false,
+        Method1Thread = nil,
+        Method2Thread = nil,
+    }
+
+    local function getGodModeWallCombo()
+        local data = LocalPlayer:FindFirstChild("Data")
+        local characterValue = data and data:FindFirstChild("Character")
+        local characterName = characterValue and characterValue.Value
+        local characterFolder = characterName
+            and ReplicatedStorage:FindFirstChild("Characters")
+            and ReplicatedStorage.Characters:FindFirstChild(characterName)
+        return characterName, characterFolder and characterFolder:FindFirstChild("WallCombo")
+    end
+
+    local function applyGodModeToCharacter(targetCharacter)
+        local localCharacter = LocalPlayer.Character
+        if not localCharacter or not localCharacter:FindFirstChild("Head") or not targetCharacter then
+            return false
+        end
+
+        local characterName, wallCombo = getGodModeWallCombo()
+        if not characterName or not wallCombo then return false end
+
+        local actionNumber = "Action" .. math.random(1000, 9999)
+        local randomId = math.random(100000, 999999)
+        local payload = {
+            HitboxCFrames = { nil },
+            BestHitCharacter = targetCharacter,
+            HitCharacters = { targetCharacter },
+            Ignore = { [actionNumber] = { targetCharacter } },
+            DeathInfo = {},
+            Actions = { [actionNumber] = {} },
+            HitInfo = {
+                Blocked = false,
+                IsFacing = true,
+                IsInFront = true,
+            },
+            BlockedCharacters = {},
+            ServerTime = tick(),
+            FromCFrame = nil,
+        }
+
+        local success = RunWithIdentity(5, function()
+            RemoteCache.AbilitiesRemote:FireServer(wallCombo, randomId)
+            RemoteCache.CombatRemote:FireServer(
+                wallCombo,
+                "Characters:" .. characterName .. ":WallCombo",
+                1,
+                randomId,
+                payload,
+                actionNumber
+            )
+        end)
+        return success == true
+    end
+
+    local function getUltimateBum()
+        local characters = workspace:FindFirstChild("Characters")
+        local npcs = characters and characters:FindFirstChild("NPCs")
+        local target = npcs and npcs:FindFirstChild("The Ultimate Bum")
+        return target and target:IsA("Model") and target or nil
+    end
+
+    local function setGodModeMethod1(enabled)
+        GodModeState.Method1Enabled = enabled
+        if not enabled or GodModeState.Method1Thread then return end
+
+        GodModeState.Method1Thread = task.spawn(function()
+            while GodModeState.Method1Enabled do
+                pcall(applyGodModeToCharacter, getUltimateBum())
+                task.wait(1)
+            end
+            GodModeState.Method1Thread = nil
+        end)
+    end
+
+    local function setGodModeMethod2(enabled)
+        GodModeState.Method2Enabled = enabled
+        if not enabled or GodModeState.Method2Thread then return end
+
+        GodModeState.Method2Thread = task.spawn(function()
+            while GodModeState.Method2Enabled do
+                pcall(applyGodModeToCharacter, LocalPlayer.Character)
+                task.wait(0.01)
+            end
+            GodModeState.Method2Thread = nil
+        end)
+    end
+
+    Groups.RageGodMode:AddToggle("GodModeToggle", {
+        Text = "上帝模式 1",
+        Default = false,
+        Callback = setGodModeMethod1,
+    })
+
+    Groups.RageGodMode:AddToggle("AutoTargetToggle", {
+        Text = "上帝模式 2",
+        Default = false,
+        Callback = setGodModeMethod2,
+    })
+end
+
+do
+    local multipliers = Folders.Multipliers
+
+    local VoidKillState = {
+        Enabled = false,
+        Installed = false,
+        OriginalProcess = nil,
+        RestoreGeneration = 0,
+        NormalPower = 100,
+    }
+
+    local function installTargetOnlyVoidKill()
+        if VoidKillState.Installed then return true end
+        if type(hookfunction) ~= "function" then return false end
+
+        local combat = LocalPlayer:FindFirstChild("PlayerScripts")
+        combat = combat and combat:FindFirstChild("Combat")
+        local ragdollModule = combat and combat:FindFirstChild("Ragdoll")
+        if not ragdollModule or not ragdollModule:IsA("ModuleScript") then
+            return false
+        end
+
+        local success, ragdoll = RunWithIdentity(8, function()
+            return require(ragdollModule)
+        end)
+        if not success or type(ragdoll) ~= "table"
+            or type(ragdoll.Process) ~= "function" then
+            return false
+        end
+
+        local originalProcess
+        local protectedReplacement = function(victim, ragdollData, attacker, ...)
+            local localCharacter = LocalPlayer.Character
+            local shouldAmplify = VoidKillState.Enabled
+                and localCharacter ~= nil
+                and attacker == localCharacter
+                and victim ~= localCharacter
+
+            if not shouldAmplify then
+                return originalProcess(victim, ragdollData, attacker, ...)
+            end
+
+            local ragdollPower = multipliers:FindFirstChild("RagdollPower")
+            if not ragdollPower then
+                return originalProcess(victim, ragdollData, attacker, ...)
+            end
+
+            local previousValue = ragdollPower.Value
+            if previousValue < 1e12 then
+                VoidKillState.NormalPower = previousValue
+            end
+            VoidKillState.RestoreGeneration += 1
+            local generation = VoidKillState.RestoreGeneration
+            ragdollPower.Value = 1e14
+
+            task.defer(function()
+                if VoidKillState.RestoreGeneration == generation
+                    and ragdollPower.Parent then
+                    ragdollPower.Value = VoidKillState.NormalPower
+                end
+            end)
+
+            return originalProcess(victim, ragdollData, attacker, ...)
+        end
+        local replacement = function(victim, ragdollData, attacker, ...)
+            return protectedReplacement(victim, ragdollData, attacker, ...)
+        end
+        if type(newcclosure) == "function" then
+            replacement = newcclosure(replacement)
+        end
+
+        local hooked, previous = pcall(hookfunction, ragdoll.Process, replacement)
+        if not hooked or type(previous) ~= "function" then return false end
+        originalProcess = previous
+        VoidKillState.OriginalProcess = previous
+        VoidKillState.Installed = true
+        return true
+    end
+
+    Groups.RageCombat:AddToggle("VoidKillToggle", {
+        Text = "虚空杀",
+        Default = false,
+        Callback = function(value)
+            VoidKillState.Enabled = value == true
+            local ragdollPower = multipliers:FindFirstChild("RagdollPower")
+            if ragdollPower and ragdollPower.Value >= 1e12 then
+                ragdollPower.Value = VoidKillState.NormalPower
+            elseif ragdollPower then
+                VoidKillState.NormalPower = ragdollPower.Value
+            end
+            if VoidKillState.Enabled and not installTargetOnlyVoidKill() then
+                VoidKillState.Enabled = false
+                Library:Notify("Void Kill unavailable: Ragdoll.Process could not be hooked.", 4)
+            end
+        end,
+    })
+
+    Library:OnUnload(function()
+        VoidKillState.Enabled = false
+        VoidKillState.RestoreGeneration += 1
+        local ragdollPower = multipliers:FindFirstChild("RagdollPower")
+        if ragdollPower and ragdollPower.Value >= 1e12 then
+            ragdollPower.Value = VoidKillState.NormalPower
+        end
+    end)
+
+    local blockRemote = ReplicatedStorage
+        :WaitForChild("Remotes")
+        :WaitForChild("Combat")
+    local BlockState = {
+        SimpleEnabled = false,
+        SimpleThread = nil,
+        LastSent = nil,
+        LastSendTime = 0,
+    }
+
+    local function sendCoordinatedBlock(wanted, force)
+        local desired = BlockState.SimpleEnabled or wanted == true
+        local now = os.clock()
+        if force or desired ~= BlockState.LastSent
+            or (desired and now - BlockState.LastSendTime >= 0.1) then
+            pcall(blockRemote.FireServer, blockRemote, desired)
+            BlockState.LastSent = desired
+            BlockState.LastSendTime = now
+        end
+    end
+    Groups.RageCombat:AddToggle("AutoBlockToggle", {
+        Text = "自动屏蔽",
+        Default = false,
+        Callback = function(Value)
+            BlockState.SimpleEnabled = Value
+            RemoteCache.RageAutoBlockEnabled = Value
+            if Value and not BlockState.SimpleThread then
+                BlockState.SimpleThread = task.spawn(function()
+                    while BlockState.SimpleEnabled do
+                        sendCoordinatedBlock(true, true)
+                        task.wait(0.1)
+                    end
+                    BlockState.SimpleThread = nil
+                end)
+            end
+            sendCoordinatedBlock(false, true)
+        end,
+    })
+
+    local CounterAnimations = {
+        ["rbxassetid://15853335966"] = true,
+        ["rbxassetid://17561546657"] = true,
+    }
+
+    local function hookCounterCharacter(character, player)
+        local humanoid = character:FindFirstChildOfClass("Humanoid")
+            or character:WaitForChild("Humanoid", 5)
+        if not humanoid then return end
+
+        local connection = humanoid.AnimationPlayed:Connect(function(track)
+            if not state.antiCounterEnabled then return end
+            local animationId = track.Animation and track.Animation.AnimationId
+            if animationId and CounterAnimations[animationId] then
+                state.countering[player] = true
+                local stoppedConnection
+                stoppedConnection = track.Stopped:Connect(function()
+                    state.countering[player] = nil
+                    if stoppedConnection then stoppedConnection:Disconnect() end
+                end)
+            end
+        end)
+        state.counterConnections[#state.counterConnections + 1] = connection
+    end
+
+    local function installCounterTracking()
+        if state.counterHooksInstalled then return end
+        state.counterHooksInstalled = true
+
+        for _, player in ipairs(Players:GetPlayers()) do
+            if player ~= LocalPlayer then
+                if player.Character then
+                    hookCounterCharacter(player.Character, player)
+                end
+                state.counterConnections[#state.counterConnections + 1] = player.CharacterAdded:Connect(function(character)
+                    hookCounterCharacter(character, player)
+                end)
+            end
+        end
+
+        state.counterConnections[#state.counterConnections + 1] = Players.PlayerAdded:Connect(function(player)
+            state.counterConnections[#state.counterConnections + 1] = player.CharacterAdded:Connect(function(character)
+                hookCounterCharacter(character, player)
+            end)
+        end)
+    end
+
+    Groups.RageCombat:AddToggle("AntiCounterToggle", {
+        Text = "防伪",
+        Default = false,
+        Callback = function(Value)
+            state.antiCounterEnabled = Value
+            if Value then
+                installCounterTracking()
+                local combat = getCombatModule()
+                if combat and state.hitboxWrapper then
+                    combat.Box = state.hitboxWrapper
+                else
+                    task.spawn(initializeCombatHooks)
+                end
+                local hit = getHitModule()
+                if hit and state.hitProjectileWrapper then
+                    hit.Projectile = state.hitProjectileWrapper
+                end
+            else
+                table.clear(state.countering)
+                if not state.enabled then
+                    local combat = getCombatModule()
+                    if combat and state.originalHitBox and combat.Box == state.hitboxWrapper then
+                        combat.Box = state.originalHitBox
+                    end
+                end
+                local hit = getHitModule()
+                if hit and state.originalHitProjectile
+                    and hit.Projectile == state.hitProjectileWrapper then
+                    hit.Projectile = state.originalHitProjectile
+                end
+            end
+        end,
+    })
+
+    Library:OnUnload(function()
+        BlockState.SimpleEnabled = false
+        RemoteCache.RageAutoBlockEnabled = false
+        if BlockState.SimpleThread then
+            pcall(task.cancel, BlockState.SimpleThread)
+            BlockState.SimpleThread = nil
+        end
+        sendCoordinatedBlock(false, true)
+    end)
+end
+
+do
+    local BringAllConfig = {
+        Enabled = false,
+        PullInterval = 5.0,
+        AbilityRepeatCount = 1,
+        DamageMultiplier = 3,
+        Generation = 0,
+        PullLoopThread = nil,
+        AbilityLoopThread = nil,
+        ActiveTasks = {},
+        TargetMode = "All",
+        SelectedPlayers = {},
+    }
+
+    local bringAllDependencies = {}
+    bringAllDependencies.Remotes = ReplicatedStorage:FindFirstChild("Remotes")
+    bringAllDependencies.AbilitiesRemotes = bringAllDependencies.Remotes and bringAllDependencies.Remotes:FindFirstChild("Abilities")
+    bringAllDependencies.CombatRemotes = bringAllDependencies.Remotes and bringAllDependencies.Remotes:FindFirstChild("Combat")
+    bringAllDependencies.AbilityRemote = bringAllDependencies.AbilitiesRemotes
+        and bringAllDependencies.AbilitiesRemotes:FindFirstChild("Ability")
+    bringAllDependencies.AbilityCanceledRemote = bringAllDependencies.AbilitiesRemotes
+        and bringAllDependencies.AbilitiesRemotes:FindFirstChild("AbilityCanceled")
+    bringAllDependencies.ActionRemote = bringAllDependencies.CombatRemotes
+        and bringAllDependencies.CombatRemotes:FindFirstChild("Action")
+    bringAllDependencies.GonAbilities = ReplicatedStorage:FindFirstChild("Characters")
+    bringAllDependencies.GonAbilities = bringAllDependencies.GonAbilities and bringAllDependencies.GonAbilities:FindFirstChild("Gon")
+    bringAllDependencies.GonAbilities = bringAllDependencies.GonAbilities and bringAllDependencies.GonAbilities:FindFirstChild("Abilities")
+    bringAllDependencies.RemoteLibrary = RemoteCache.RemoteLibrary
+
+    local function getLocalRootPart()
+        return LocalPlayer.Character
+            and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+    end
+
+    local function getBringTargets()
+        local targets = table.create(math.max(#SharedRuntime.PlayerOrder - 1, 0))
+        SharedRuntime:ForEachAliveTarget(function(player, data)
+            if BringAllConfig.TargetMode == "All"
+                or BringAllConfig.SelectedPlayers[player.Name] == true then
+                targets[#targets + 1] = data.Character
+            end
+        end)
+        return targets
+    end
+
+    local function getBringPlayerNames()
+        local names = {}
+        for _, player in ipairs(Players:GetPlayers()) do
+            if player ~= LocalPlayer then
+                names[#names + 1] = player.Name
+            end
+        end
+        table.sort(names, function(first, second)
+            return first:lower() < second:lower()
+        end)
+        if #names == 0 then
+            names[1] = "No players"
+        end
+        return names
+    end
+
+    local function sendBringDash()
+        local rootPart = getLocalRootPart()
+        if rootPart then
+            pcall(function()
+                if not bringAllDependencies.RemoteLibrary then
+                    local core = RemoteCache.Core or require(ReplicatedStorage:WaitForChild("Core"))
+                    bringAllDependencies.RemoteLibrary = core.Library("Remote")
+                    RemoteCache.RemoteLibrary = bringAllDependencies.RemoteLibrary
+                end
+                bringAllDependencies.RemoteLibrary.Send("Dash", rootPart.CFrame, "L", 1)
+            end)
+        end
+    end
+
+    local function sendBringAbility(abilityNumber, targets, generation)
+        if not BringAllConfig.Enabled or generation ~= BringAllConfig.Generation then return end
+        local character = LocalPlayer.Character
+        if not character then return end
+        local rootPart = getLocalRootPart()
+        if not rootPart then return end
+        targets = targets or getBringTargets()
+        if #targets == 0 then return end
+
+        local ability = bringAllDependencies.GonAbilities and bringAllDependencies.GonAbilities:FindFirstChild(abilityNumber)
+        if not ability
+            or not bringAllDependencies.AbilityRemote
+            or not bringAllDependencies.ActionRemote
+            or not bringAllDependencies.AbilityCanceledRemote then
+            return
+        end
+
+        for _, targetCharacter in ipairs(targets) do
+            if not BringAllConfig.Enabled or generation ~= BringAllConfig.Generation then return end
+            local targetRootPart = targetCharacter:FindFirstChild("HumanoidRootPart")
+            if targetRootPart then
+                local hitboxCFrame = targetRootPart.CFrame * CFrame.new(
+                    math.random(-300, 300),
+                    math.random(-30, 30),
+                    math.random(-300, 300)
+                )
+
+                local actionId = math.random(100000, 9999999)
+                local actionNumber = "Action" .. math.random(1000, 9999)
+                local damageMultiplier = math.max(
+                    math.floor(tonumber(BringAllConfig.DamageMultiplier) or 1),
+                    1
+                )
+                local repeatedHitCharacters = table.create(damageMultiplier, targetCharacter)
+
+                pcall(function()
+                    if not BringAllConfig.Enabled or generation ~= BringAllConfig.Generation then return end
+                    bringAllDependencies.AbilityRemote:FireServer(ability, actionId)
+                    bringAllDependencies.ActionRemote:FireServer(
+                        ability,
+                        "Gon:Abilities:" .. abilityNumber,
+                        1,
+                        actionId,
+                        {
+                            HitboxCFrames = { hitboxCFrame },
+                            BestHitCharacter = targetCharacter,
+                            HitCharacters = repeatedHitCharacters,
+                            Ignore = { [actionNumber] = { targetCharacter } },
+                            DeathInfo = {},
+                            Actions = { [actionNumber] = {} },
+                            HitInfo = { Blocked = false, IsFacing = true, IsInFront = true },
+                            BlockedCharacters = {},
+                            ServerTime = tick(),
+                            FromCFrame = hitboxCFrame,
+                        },
+                        actionNumber
+                    )
+
+                    task.wait(0.1)
+                    if not BringAllConfig.Enabled or generation ~= BringAllConfig.Generation then return end
+                    pcall(function()
+                        bringAllDependencies.AbilityCanceledRemote:FireServer(ability)
+                    end)
+                end)
+            end
+        end
+    end
+
+    local function startBringAllTask(generation, callback)
+        if not BringAllConfig.Enabled or generation ~= BringAllConfig.Generation then return end
+
+        local activeTask
+        activeTask = coroutine.create(function()
+            if BringAllConfig.Enabled and generation == BringAllConfig.Generation then
+                pcall(callback)
+            end
+            BringAllConfig.ActiveTasks[activeTask] = nil
+        end)
+        BringAllConfig.ActiveTasks[activeTask] = true
+        task.spawn(activeTask)
+    end
+
+    local function pullBringTargets(generation)
+        if not BringAllConfig.Enabled or generation ~= BringAllConfig.Generation then return end
+        local character = LocalPlayer.Character
+        if not character then return end
+
+        local targets = getBringTargets()
+        if #targets == 0 then return end
+
+        startBringAllTask(generation, function()
+            sendBringAbility("1", targets, generation)
+            task.wait(0.05)
+            sendBringAbility("1", targets, generation)
+        end)
+    end
+
+    local function stopBringAll()
+        BringAllConfig.Enabled = false
+        BringAllConfig.Generation = BringAllConfig.Generation + 1
+
+        if BringAllConfig.PullLoopThread then
+            pcall(task.cancel, BringAllConfig.PullLoopThread)
+            BringAllConfig.PullLoopThread = nil
+        end
+        if BringAllConfig.AbilityLoopThread then
+            pcall(task.cancel, BringAllConfig.AbilityLoopThread)
+            BringAllConfig.AbilityLoopThread = nil
+        end
+
+        for activeTask in pairs(BringAllConfig.ActiveTasks) do
+            pcall(task.cancel, activeTask)
+        end
+        table.clear(BringAllConfig.ActiveTasks)
+    end
+
+    local function startBringAll(targetMode)
+        if BringAllConfig.Enabled then return end
+        BringAllConfig.TargetMode = targetMode or "All"
+        BringAllConfig.Enabled = true
+        BringAllConfig.Generation = BringAllConfig.Generation + 1
+        local generation = BringAllConfig.Generation
+
+        BringAllConfig.PullLoopThread = task.spawn(function()
+            while BringAllConfig.Enabled and generation == BringAllConfig.Generation do
+                pullBringTargets(generation)
+                task.wait(BringAllConfig.PullInterval)
+            end
+        end)
+
+        BringAllConfig.AbilityLoopThread = task.spawn(function()
+            while BringAllConfig.Enabled and generation == BringAllConfig.Generation do
+                local targets = getBringTargets()
+                for _ = 1, BringAllConfig.AbilityRepeatCount do
+                    startBringAllTask(generation, function()
+                        sendBringAbility("1", targets, generation)
+                    end)
+                    startBringAllTask(generation, function()
+                        sendBringAbility("1", targets, generation)
+                    end)
+                end
+                if BringAllConfig.Enabled and generation == BringAllConfig.Generation then
+                    sendBringDash()
+                end
+                task.wait(0.5)
+            end
+        end)
+    end
+
+    local BringAllToggle
+    local BringSelectedToggle
+
+    local BringPlayersDropdown = Groups.RageCombat:AddDropdown("BringSelectedPlayers", {
+        Text = "带来玩家",
+        Values = getBringPlayerNames(),
+        Multi = true,
+        Default = {},
+        Searchable = true,
+        Callback = function(value)
+            BringAllConfig.SelectedPlayers = {}
+            if type(value) == "table" then
+                for playerName, selected in pairs(value) do
+                    if selected and playerName ~= "No players" then
+                        BringAllConfig.SelectedPlayers[playerName] = true
+                    end
+                end
+            end
+        end,
+    })
+
+    BringAllToggle = Groups.RageCombat:AddToggle("BringAllToggle", {
+        Text = "带来全部玩家",
+        Default = false,
+        Callback = function(value)
+            if value then
+                if BringSelectedToggle and BringSelectedToggle.Value then
+                    BringSelectedToggle:SetValue(false)
+                end
+                startBringAll("All")
+            elseif BringAllConfig.TargetMode == "All" then
+                stopBringAll()
+            end
+        end,
+    })
+
+    BringSelectedToggle = Groups.RageCombat:AddToggle("BringSelectedToggle", {
+        Text = "带来选择玩家",
+        Default = false,
+        Callback = function(value)
+            if value then
+                if BringAllToggle and BringAllToggle.Value then
+                    BringAllToggle:SetValue(false)
+                end
+                startBringAll("Selected")
+            elseif BringAllConfig.TargetMode == "Selected" then
+                stopBringAll()
+            end
+        end,
+    })
+
+    Library:GiveSignal(Players.PlayerAdded:Connect(function()
+        task.wait(0.5)
+        BringPlayersDropdown:SetValues(getBringPlayerNames())
+        BringPlayersDropdown:SetValue(BringAllConfig.SelectedPlayers)
+    end))
+
+    Library:GiveSignal(Players.PlayerRemoving:Connect(function(player)
+        BringAllConfig.SelectedPlayers[player.Name] = nil
+        task.defer(function()
+            BringPlayersDropdown:SetValues(getBringPlayerNames())
+            BringPlayersDropdown:SetValue(BringAllConfig.SelectedPlayers)
+        end)
+    end))
+
+    Library:OnUnload(function()
+        stopBringAll()
+    end)
+end
+
+
+
+local LagServerConfig = {
+    LagServer = false
+}
+
+local LagServerToggle = Groups.RageLagServer:AddToggle("LagServerToggle", {
+    Text = "卡服 V1",
+    Tooltip = "If you keep this enabled for too long, your ping might increase",
+    Default = false,
+    Callback = function(Value)
+        LagServerConfig.LagServer = Value
+        if LagServerConfig.LagServer then
+            task.spawn(function()
+                while LagServerConfig.LagServer do
+                    local npcNames = {"Attacking Bum", "The Ultimate Bum"}
+                    
+                    for _, npcName in ipairs(npcNames) do
+                        local targetNPC = workspace.Characters.NPCs:FindFirstChild(npcName)
+                        if targetNPC then
+                            local combatArgs = {
+                                [1] = ReplicatedStorage.Characters.Gon.WallCombo,
+                                [2] = "Characters:Gon:WallCombo",
+                                [3] = 1,
+                                [4] = 33036,
+                                [5] = {
+                                    HitboxCFrames = {},
+                                    BestHitCharacter = targetNPC,
+                                    HitCharacters = {targetNPC},
+                                    Ignore = {},
+                                    DeathInfo = {},
+                                    Actions = {},
+                                    HitInfo = {
+                                        IsFacing = true,
+                                        IsInFront = true
+                                    },
+                                    BlockedCharacters = {},
+                                    FromCFrame = CFrame.new(534.693, 5.532, 79.486)
+                                },
+                                [6] = "Action651",
+                                [7] = 0
+                            }
+
+                            local abilityArgs = {
+                                [1] = ReplicatedStorage.Characters.Gon.WallCombo,
+                                [2] = 33036,
+                                [4] = targetNPC,
+                                [5] = Vector3.new(527.693, 4.532, 79.978)
+                            }
+
+                            pcall(function()
+                                ReplicatedStorage.Remotes.Abilities.Ability:FireServer(unpack(abilityArgs))
+                                ReplicatedStorage.Remotes.Combat.Action:FireServer(unpack(combatArgs))
+                            end)
+                        end
+                    end
+
+                    task.wait()
+                end
+            end)
+        end
+    end 
+})
+
+local ServerLagV3Controller
+do
+    local ServerLagV3State = {
+        Enabled = false,
+        Thread = nil,
+        SavedCFrame = nil,
+        Generation = 0,
+    }
+
+    local function getServerLagV3Root()
+        local character = LocalPlayer.Character
+        return character and character:FindFirstChild("HumanoidRootPart")
+    end
+
+    local function moveServerLagV3Root(targetCFrame)
+        local root = getServerLagV3Root()
+        if not root then return nil end
+        local moved = pcall(function()
+            root.CollisionGroup = "None"
+            root.CFrame = targetCFrame
+        end)
+        return moved and root or nil
+    end
+
+    local function stopServerLagV3()
+        ServerLagV3State.Enabled = false
+        ServerLagV3State.Generation = ServerLagV3State.Generation + 1
+        local generation = ServerLagV3State.Generation
+        local savedCFrame = ServerLagV3State.SavedCFrame
+        ServerLagV3State.SavedCFrame = nil
+
+        task.spawn(function()
+            local root = getServerLagV3Root()
+            if root then
+                root.CFrame = CFrame.new(0, -120, 0)
+                root.CollisionGroup = "None"
+            end
+            task.wait(0.2)
+            if ServerLagV3State.Enabled or ServerLagV3State.Generation ~= generation then return end
+
+            root = getServerLagV3Root()
+            if not root then return end
+            if savedCFrame then
+                root.CFrame = savedCFrame
+                root.AssemblyLinearVelocity = Vector3.zero
+                root.AssemblyAngularVelocity = Vector3.zero
+            end
+            root.CollisionGroup = "Characters"
+        end)
+    end
+
+    local function startServerLagV3()
+        if ServerLagV3State.Enabled then return end
+        ServerLagV3State.Enabled = true
+        ServerLagV3State.Generation = ServerLagV3State.Generation + 1
+        local generation = ServerLagV3State.Generation
+
+        ServerLagV3State.Thread = task.spawn(function()
+            local remotes = ReplicatedStorage:WaitForChild("Remotes")
+            local characterRemotes = remotes:WaitForChild("Character")
+            local dashRemote = characterRemotes:WaitForChild("Dash")
+            local dashArguments = {
+                [1] = CFrame.new(0, 0, 0),
+                [2] = "R",
+                [3] = nil,
+                [5] = nil,
+            }
+
+            while ServerLagV3State.Enabled
+                and ServerLagV3State.Generation == generation do
+                local currentRoot = getServerLagV3Root()
+                if currentRoot then
+                    if not ServerLagV3State.SavedCFrame then
+                        ServerLagV3State.SavedCFrame = currentRoot.CFrame
+                    end
+                    currentRoot.CollisionGroup = "None"
+                    pcall(function()
+                        dashRemote:FireServer(table.unpack(dashArguments))
+                    end)
+                    task.wait()
+                    if not ServerLagV3State.Enabled
+                        or ServerLagV3State.Generation ~= generation then
+                        break
+                    end
+                    moveServerLagV3Root(CFrame.new(870, 4.6, 460))
+                    task.wait()
+                    if not ServerLagV3State.Enabled
+                        or ServerLagV3State.Generation ~= generation then
+                        break
+                    end
+                    moveServerLagV3Root(CFrame.new(9e9, 4.6, 9e9))
+                else
+                    task.wait()
+                end
+            end
+            if ServerLagV3State.Generation == generation then
+                ServerLagV3State.Thread = nil
+            end
+        end)
+    end
+
+    ServerLagV3Controller = {
+        Start = startServerLagV3,
+        Stop = stopServerLagV3,
+    }
+end
+
+local FakeLagController
+do
+    local environment = getgenv and getgenv() or _G
+    local fakeLagState = environment.__FakeLagRuntime
+    if type(fakeLagState) ~= "table" then
+        fakeLagState = {}
+        environment.__FakeLagRuntime = fakeLagState
+    end
+
+    if fakeLagState.Installed and fakeLagState.HookVersion ~= 2
+        and type(hookfunction) == "function"
+        and type(fakeLagState.HookTarget) == "function"
+        and type(fakeLagState.OriginalSend) == "function" then
+        pcall(hookfunction, fakeLagState.HookTarget, fakeLagState.OriginalSend)
+        fakeLagState.Installed = false
+        fakeLagState.OriginalSend = nil
+        fakeLagState.HookTarget = nil
+    end
+
+    fakeLagState.Enabled = false
+    fakeLagState.Interval = tonumber(fakeLagState.Interval) or 0.2
+    fakeLagState.Generation = tonumber(fakeLagState.Generation) or 0
+    fakeLagState.Pending = nil
+    fakeLagState.PendingCFrame = nil
+    fakeLagState.ExtraUpdates = fakeLagState.ExtraUpdates or {}
+    fakeLagState.GhostEnabled = false
+    if fakeLagState.GhostConnection then
+        pcall(fakeLagState.GhostConnection.Disconnect, fakeLagState.GhostConnection)
+        fakeLagState.GhostConnection = nil
+    end
+    if fakeLagState.GhostModel then
+        pcall(fakeLagState.GhostModel.Destroy, fakeLagState.GhostModel)
+    end
+    fakeLagState.GhostModel = nil
+    fakeLagState.GhostSource = nil
+    fakeLagState.GhostSourceRoot = nil
+    fakeLagState.GhostUpdateAccumulator = 0
+    fakeLagState.GhostUpdateInterval = 1 / 30
+    fakeLagState.GhostLastTargetCFrame = nil
+    fakeLagState.LastSentCFrame = nil
+    fakeLagState.LastSentCharacter = nil
+    fakeLagState.LastRealCFrame = nil
+    fakeLagState.InvisibleEnabled = false
+    fakeLagState.InvisibleDepth = 100
+
+    local function clearPending()
+        fakeLagState.Pending = nil
+        fakeLagState.PendingCFrame = nil
+        table.clear(fakeLagState.ExtraUpdates)
+    end
+
+    local function canBufferReplication(character)
+        if not character or character ~= LocalPlayer.Character or not character.Parent then
+            return false
+        end
+        local humanoid = character:FindFirstChildOfClass("Humanoid")
+        local root = character:FindFirstChild("HumanoidRootPart")
+        local health = humanoid and (humanoid:GetAttribute("Health") or humanoid.Health) or 0
+        return root ~= nil and health > 0
+            and character:GetAttribute("Cutscene") == nil
+            and character:GetAttribute("Grabbed") == nil
+            and character:GetAttribute("Victim") == nil
+    end
+
+    local function getInvisibleCFrame(realCFrame)
+        if typeof(realCFrame) ~= "CFrame" then return realCFrame end
+        return realCFrame + Vector3.new(0, -fakeLagState.InvisibleDepth, 0)
+    end
+
+    local function isDashActive(character)
+        return _G.Dash ~= nil and _G.Dash ~= false
+            or character ~= nil and character:GetAttribute("Dash") ~= nil
+    end
+
+    local function buildExtraUpdates()
+        if next(fakeLagState.ExtraUpdates) == nil then return nil end
+        local result = {}
+        for key, value in pairs(fakeLagState.ExtraUpdates) do
+            result[#result + 1] = { key, value }
+        end
+        return result
+    end
+
+    local function flushPending()
+        local pending = fakeLagState.Pending
+        local original = fakeLagState.OriginalSend
+        if not pending or type(original) ~= "function" then
+            clearPending()
+            return false
+        end
+
+        pending[2] = workspace:GetServerTimeNow()
+        pending[3] = fakeLagState.PendingCFrame or pending[3]
+        pending[5] = buildExtraUpdates()
+        local sentCFrame = pending[3]
+        local sentCharacter = pending[6]
+        clearPending()
+        local success, result = pcall(original, table.unpack(pending, 1, pending.n or 6))
+        if success and typeof(sentCFrame) == "CFrame" then
+            fakeLagState.LastSentCFrame = sentCFrame
+            fakeLagState.LastSentCharacter = sentCharacter
+        end
+        return success, result
+    end
+
+    local function destroyServerPositionGhost()
+        local ghost = fakeLagState.GhostModel
+        fakeLagState.GhostModel = nil
+        fakeLagState.GhostSource = nil
+        fakeLagState.GhostSourceRoot = nil
+        fakeLagState.GhostPivotOffset = nil
+        fakeLagState.GhostMotorPairs = nil
+        fakeLagState.GhostUpdateAccumulator = 0
+        fakeLagState.GhostLastTargetCFrame = nil
+        if ghost then
+            pcall(ghost.Destroy, ghost)
+        end
+    end
+
+    local function createServerPositionGhost(character)
+        destroyServerPositionGhost()
+        if not character or not character.Parent then return nil end
+
+        local previousArchivable = character.Archivable
+        character.Archivable = true
+        local success, ghost = pcall(character.Clone, character)
+        character.Archivable = previousArchivable
+        if not success or not ghost then return nil end
+
+        ghost.Name = "ServerPositionPreview"
+        local availableMotors = {}
+        for _, descendant in ipairs(ghost:GetDescendants()) do
+            if descendant:IsA("Script") or descendant:IsA("LocalScript")
+                or descendant:IsA("ModuleScript") or descendant:IsA("Tool") then
+                descendant:Destroy()
+            elseif descendant:IsA("Humanoid") or descendant:IsA("Animator") then
+                descendant:Destroy()
+            elseif descendant:IsA("BasePart") then
+                descendant.Anchored = descendant.Name == "HumanoidRootPart"
+                descendant.CanCollide = false
+                descendant.CanTouch = false
+                descendant.CanQuery = false
+                descendant.Massless = true
+                descendant.CastShadow = false
+                descendant.Material = Enum.Material.ForceField
+                descendant.Color = Color3.fromRGB(60, 190, 255)
+                descendant.Transparency = math.max(descendant.Transparency, 0.55)
+            elseif descendant:IsA("Motor6D") then
+                local part0 = descendant.Part0 and descendant.Part0.Name or ""
+                local part1 = descendant.Part1 and descendant.Part1.Name or ""
+                local key = descendant.Name .. "\0" .. part0 .. "\0" .. part1
+                availableMotors[key] = availableMotors[key] or {}
+                availableMotors[key][#availableMotors[key] + 1] = descendant
+            elseif descendant:IsA("Decal") or descendant:IsA("Texture") then
+                descendant.Transparency = math.max(descendant.Transparency, 0.55)
+            elseif descendant:IsA("ParticleEmitter") or descendant:IsA("Trail")
+                or descendant:IsA("Beam") then
+                descendant.Enabled = false
+            end
+        end
+
+        local motorPairs = {}
+        for _, descendant in ipairs(character:GetDescendants()) do
+            if descendant:IsA("Motor6D") then
+                local part0 = descendant.Part0 and descendant.Part0.Name or ""
+                local part1 = descendant.Part1 and descendant.Part1.Name or ""
+                local key = descendant.Name .. "\0" .. part0 .. "\0" .. part1
+                local matches = availableMotors[key]
+                local mirror = matches and table.remove(matches, 1)
+                if mirror then
+                    motorPairs[#motorPairs + 1] = { descendant, mirror }
+                end
+            end
+        end
+
+        local highlight = Instance.new("Highlight")
+        highlight.Name = "ServerPositionHighlight"
+        highlight.Adornee = ghost
+        highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+        highlight.FillColor = Color3.fromRGB(40, 170, 255)
+        highlight.FillTransparency = 0.72
+        highlight.OutlineColor = Color3.fromRGB(160, 225, 255)
+        highlight.OutlineTransparency = 0.15
+        highlight.Parent = ghost
+
+        local sourceRoot = character:FindFirstChild("HumanoidRootPart")
+        if not sourceRoot then
+            ghost:Destroy()
+            return nil
+        end
+
+        ghost.Parent = workspace
+        fakeLagState.GhostModel = ghost
+        fakeLagState.GhostSource = character
+        fakeLagState.GhostSourceRoot = sourceRoot
+        fakeLagState.GhostMotorPairs = motorPairs
+        fakeLagState.GhostUpdateAccumulator = 0
+        fakeLagState.GhostLastTargetCFrame = nil
+        fakeLagState.GhostPivotOffset = sourceRoot
+            and sourceRoot.CFrame:ToObjectSpace(character:GetPivot())
+            or CFrame.identity
+        return ghost
+    end
+
+    local updateServerPositionGhost = function(deltaTime)
+        if not fakeLagState.GhostEnabled then return end
+        local character = LocalPlayer.Character
+        local root = fakeLagState.GhostSource == character
+            and fakeLagState.GhostSourceRoot
+            or character and character:FindFirstChild("HumanoidRootPart")
+        if not character or not root then
+            destroyServerPositionGhost()
+            return
+        end
+
+        local ghost = fakeLagState.GhostModel
+        if not ghost or not ghost.Parent or fakeLagState.GhostSource ~= character then
+            ghost = createServerPositionGhost(character)
+        end
+        if not ghost then return end
+
+        fakeLagState.GhostUpdateAccumulator =
+            fakeLagState.GhostUpdateAccumulator + (tonumber(deltaTime) or 0)
+        local updateInterval = fakeLagState.GhostUpdateInterval or (1 / 30)
+        if fakeLagState.GhostUpdateAccumulator < updateInterval then
+            return
+        end
+        fakeLagState.GhostUpdateAccumulator = 0
+
+        local motorPairs = fakeLagState.GhostMotorPairs
+        if motorPairs then
+            for index = #motorPairs, 1, -1 do
+                local pair = motorPairs[index]
+                local sourceMotor = pair[1]
+                local ghostMotor = pair[2]
+                if sourceMotor.Parent and ghostMotor.Parent then
+                    ghostMotor.Transform = sourceMotor.Transform
+                else
+                    table.remove(motorPairs, index)
+                end
+            end
+        end
+
+        local targetCFrame = fakeLagState.LastSentCharacter == character
+            and fakeLagState.LastSentCFrame
+            or root.CFrame
+        if typeof(targetCFrame) == "CFrame"
+            and targetCFrame ~= fakeLagState.GhostLastTargetCFrame then
+            fakeLagState.GhostLastTargetCFrame = targetCFrame
+            ghost:PivotTo(
+                targetCFrame * (fakeLagState.GhostPivotOffset or CFrame.identity)
+            )
+        end
+    end
+
+    local function installFakeLagHook()
+        if fakeLagState.Installed and type(fakeLagState.OriginalSend) == "function" then
+            return true
+        end
+        if type(hookfunction) ~= "function" then return false, "hookfunction unavailable" end
+
+        local remoteLibrary = RemoteCache.RemoteLibrary
+        if not remoteLibrary then
+            local core = RemoteCache.Core
+            if not core then
+                local success, result = RunWithIdentity(8, function()
+                    return require(ReplicatedStorage:WaitForChild("Core"))
+                end)
+                core = success and result or nil
+                if type(core) == "table" then
+                    RemoteCache.Core = core
+                end
+            end
+            if type(core) == "table" then
+                local success, result = pcall(core.Library, "Remote")
+                if success and type(result) == "table" then
+                    remoteLibrary = result
+                    RemoteCache.RemoteLibrary = result
+                end
+            end
+        end
+
+        local target = remoteLibrary and remoteLibrary.Send
+        if type(target) ~= "function" then return false, "Remote.Send unavailable" end
+
+        local original
+        local protectedWrapper = function(remoteName, ...)
+            if remoteName ~= "FullCustomReplicationUnreliable" then
+                return original(remoteName, ...)
+            end
+
+            local arguments = table.pack(remoteName, ...)
+            if typeof(arguments[3]) == "CFrame" then
+                fakeLagState.LastRealCFrame = arguments[3]
+            end
+            local character = arguments[6]
+            if fakeLagState.InvisibleEnabled and canBufferReplication(character)
+                and typeof(arguments[3]) == "CFrame" then
+                arguments[3] = getInvisibleCFrame(arguments[3])
+            end
+
+            if fakeLagState.Enabled and isDashActive(character) then
+                flushPending()
+                local success, result = pcall(
+                    original,
+                    table.unpack(arguments, 1, arguments.n)
+                )
+                if success and typeof(arguments[3]) == "CFrame" then
+                    fakeLagState.LastSentCFrame = arguments[3]
+                    fakeLagState.LastSentCharacter = character
+                end
+                return result
+            end
+
+            if not fakeLagState.Enabled then
+                if typeof(arguments[3]) == "CFrame" then
+                    fakeLagState.LastSentCFrame = arguments[3]
+                    fakeLagState.LastSentCharacter = arguments[6]
+                end
+                return original(table.unpack(arguments, 1, arguments.n))
+            end
+
+            if not canBufferReplication(character) then
+                clearPending()
+                return original(table.unpack(arguments, 1, arguments.n))
+            end
+
+            fakeLagState.Pending = arguments
+            if typeof(arguments[3]) == "CFrame" then
+                fakeLagState.PendingCFrame = arguments[3]
+            end
+            local extras = arguments[5]
+            if type(extras) == "table" then
+                for index = 1, #extras do
+                    local update = extras[index]
+                    if type(update) == "table" and update[1] ~= nil then
+                        fakeLagState.ExtraUpdates[update[1]] = update[2]
+                    end
+                end
+            end
+            return nil
+        end
+        local wrapper = function(remoteName, ...)
+            return protectedWrapper(remoteName, ...)
+        end
+
+        local replacement = type(newcclosure) == "function" and newcclosure(wrapper) or wrapper
+        local success, previous = pcall(hookfunction, target, replacement)
+        if not success or type(previous) ~= "function" then
+            return false, tostring(previous)
+        end
+        original = previous
+        fakeLagState.OriginalSend = previous
+        fakeLagState.HookTarget = target
+        fakeLagState.Installed = true
+        fakeLagState.HookVersion = 2
+        return true
+    end
+
+    local function stopFakeLag()
+        fakeLagState.Enabled = false
+        fakeLagState.Generation = fakeLagState.Generation + 1
+        flushPending()
+    end
+
+    local function setGhostEnabled(enabled)
+        fakeLagState.GhostEnabled = enabled == true
+        if not fakeLagState.GhostEnabled then
+            if fakeLagState.GhostConnection then
+                fakeLagState.GhostConnection:Disconnect()
+                fakeLagState.GhostConnection = nil
+            end
+            destroyServerPositionGhost()
+            return true
+        end
+
+        local installed, reason = installFakeLagHook()
+        if not installed then
+            fakeLagState.GhostEnabled = false
+            destroyServerPositionGhost()
+            Library:Notify("Server Position unavailable: " .. tostring(reason), 4)
+            return false
+        end
+        if not fakeLagState.GhostConnection then
+            fakeLagState.GhostConnection = RunService.Heartbeat:Connect(updateServerPositionGhost)
+        end
+        updateServerPositionGhost(fakeLagState.GhostUpdateInterval)
+        return true
+    end
+
+    local function sendRealReplication()
+        local original = fakeLagState.OriginalSend
+        local character = LocalPlayer.Character
+        local root = character and character:FindFirstChild("HumanoidRootPart")
+        local realCFrame = fakeLagState.LastRealCFrame or (root and root.CFrame)
+        if type(original) ~= "function" or not character or typeof(realCFrame) ~= "CFrame" then
+            return false
+        end
+
+        clearPending()
+        local success = pcall(
+            original,
+            "FullCustomReplicationUnreliable",
+            workspace:GetServerTimeNow(),
+            realCFrame,
+            false,
+            nil,
+            character
+        )
+        if success then
+            fakeLagState.LastSentCFrame = realCFrame
+            fakeLagState.LastSentCharacter = character
+        end
+        return success
+    end
+
+    local function setInvisibleEnabled(enabled)
+        enabled = enabled == true
+        if enabled then
+            local installed, reason = installFakeLagHook()
+            if not installed then
+                Library:Notify("Replication Invisible unavailable: " .. tostring(reason), 4)
+                return false
+            end
+            fakeLagState.InvisibleEnabled = true
+            local character = LocalPlayer.Character
+            local root = character and character:FindFirstChild("HumanoidRootPart")
+            local realCFrame = fakeLagState.LastRealCFrame or (root and root.CFrame)
+            if character and typeof(realCFrame) == "CFrame"
+                and type(fakeLagState.OriginalSend) == "function" then
+                local invisibleCFrame = getInvisibleCFrame(realCFrame)
+                pcall(
+                    fakeLagState.OriginalSend,
+                    "FullCustomReplicationUnreliable",
+                    workspace:GetServerTimeNow(),
+                    invisibleCFrame,
+                    false,
+                    nil,
+                    character
+                )
+                fakeLagState.LastSentCFrame = invisibleCFrame
+                fakeLagState.LastSentCharacter = character
+            end
+            return true
+        end
+
+        fakeLagState.InvisibleEnabled = false
+        sendRealReplication()
+        return true
+    end
+
+    local function startFakeLag()
+        if fakeLagState.Enabled then return true end
+        local installed, reason = installFakeLagHook()
+        if not installed then
+            Library:Notify("Fake Lag unavailable: " .. tostring(reason), 4)
+            return false
+        end
+
+        fakeLagState.Enabled = true
+        fakeLagState.Generation = fakeLagState.Generation + 1
+        local generation = fakeLagState.Generation
+        task.spawn(function()
+            while fakeLagState.Enabled and fakeLagState.Generation == generation do
+                task.wait(math.max(fakeLagState.Interval, 0.05))
+                if not fakeLagState.Enabled or fakeLagState.Generation ~= generation then break end
+                local pending = fakeLagState.Pending
+                if pending and canBufferReplication(pending[6]) then
+                    flushPending()
+                else
+                    clearPending()
+                end
+            end
+        end)
+        return true
+    end
+
+    FakeLagController = {
+        Start = startFakeLag,
+        Stop = stopFakeLag,
+        SetInterval = function(value)
+            fakeLagState.Interval = math.clamp(tonumber(value) or 0.2, 0.05, 1)
+        end,
+        SetGhostEnabled = setGhostEnabled,
+        SetInvisibleEnabled = setInvisibleEnabled,
+        DestroyGhost = function()
+            fakeLagState.GhostEnabled = false
+            if fakeLagState.GhostConnection then
+                fakeLagState.GhostConnection:Disconnect()
+                fakeLagState.GhostConnection = nil
+            end
+            destroyServerPositionGhost()
+        end,
+        DisableInvisible = function()
+            fakeLagState.InvisibleEnabled = false
+            sendRealReplication()
+        end,
+    }
+end
+
+do
+local antiLagEnvironment = getgenv and getgenv() or _G
+local antiLagState = antiLagEnvironment.__ServerLagGuardState
+
+if type(antiLagState) ~= "table" then
+    antiLagState = {
+        Installed = false,
+        ActionHookInstalled = false,
+        DashHookInstalled = false,
+        ReplicationHookInstalled = false,
+        Sources = setmetatable({}, {__mode = "k"}),
+        DashSources = setmetatable({}, {__mode = "k"}),
+        ProtectedModuleCache = setmetatable({}, {__mode = "k"}),
+        SuppressedPackets = {},
+        SuppressedActionIds = {},
+        SuppressedPacketOrder = {},
+        SuppressedActionOrder = {},
+    }
+    antiLagEnvironment.__ServerLagGuardState = antiLagState
+end
+
+if antiLagState.Version ~= 12 then
+    if antiLagState.DescendantConnection then
+        pcall(antiLagState.DescendantConnection.Disconnect, antiLagState.DescendantConnection)
+        antiLagState.DescendantConnection = nil
+    end
+    antiLagState.Sources = setmetatable({}, {__mode = "k"})
+    antiLagState.ProtectedModuleCache = setmetatable({}, {__mode = "k"})
+    antiLagState.SuppressedPackets = {}
+    antiLagState.SuppressedActionIds = {}
+    antiLagState.SuppressedPacketOrder = {}
+    antiLagState.SuppressedActionOrder = {}
+    antiLagState.SuppressedPacketHead = 1
+    antiLagState.SuppressedPacketTail = 0
+    antiLagState.SuppressedActionHead = 1
+    antiLagState.SuppressedActionTail = 0
+end
+
+antiLagState.Version = 12
+antiLagState.Enabled = false
+antiLagState.StrictEnabled = false
+antiLagState.MinimumAbilityInterval = 2.5
+antiLagState.MinimumDashInterval = 0.75
+antiLagState.MaximumCoordinate = 1000000
+antiLagState.PacketLifetime = 3
+antiLagState.MaximumSuppressedEntries = 512
+antiLagState.GenericWindowDuration = 0.75
+antiLagState.GenericWindowLimit = 8
+antiLagState.GenericRapidInterval = 0.06
+antiLagState.GenericRapidLimit = 3
+antiLagState.GenericQuarantineDuration = 2.5
+antiLagState.FallbackWindowDuration = 0.25
+antiLagState.FallbackBurstLimit = 10
+antiLagState.FallbackQuarantineDuration = 1.5
+antiLagState.FallbackWindowStarted = 0
+antiLagState.FallbackWindowCount = 0
+antiLagState.FallbackQuarantinedUntil = 0
+antiLagState.Sources = antiLagState.Sources or setmetatable({}, {__mode = "k"})
+antiLagState.DashSources = antiLagState.DashSources or setmetatable({}, {__mode = "k"})
+antiLagState.ProtectedModuleCache = antiLagState.ProtectedModuleCache or setmetatable({}, {__mode = "k"})
+antiLagState.SuppressedPackets = antiLagState.SuppressedPackets or antiLagState.SuppressedIDs or {}
+antiLagState.SuppressedActionIds = antiLagState.SuppressedActionIds or antiLagState.SuppressedActionIDs or {}
+antiLagState.SuppressedPacketOrder = antiLagState.SuppressedPacketOrder or {}
+antiLagState.SuppressedActionOrder = antiLagState.SuppressedActionOrder or {}
+antiLagState.SuppressedPacketHead = antiLagState.SuppressedPacketHead or 1
+antiLagState.SuppressedPacketTail = antiLagState.SuppressedPacketTail or 0
+antiLagState.SuppressedActionHead = antiLagState.SuppressedActionHead or 1
+antiLagState.SuppressedActionTail = antiLagState.SuppressedActionTail or 0
+antiLagState.TransientFolders = {}
+
+local strictFolderNames = {
+    Effects = true,
+    Rocks = true,
+    Local = true,
+    Physics = true,
+    Simulation = true,
+}
+
+local strictEffectClasses = {
+    ParticleEmitter = true,
+    Trail = true,
+    Beam = true,
+    Smoke = true,
+    Fire = true,
+    Sparkles = true,
+    Explosion = true,
+    Sound = true,
+    Highlight = true,
+}
+
+local function antiLagPacketKey(owner, actionId)
+    return tostring(owner or "") .. "\0" .. tostring(actionId or "")
+end
+
+local function refreshStrictFolders()
+    table.clear(antiLagState.TransientFolders)
+
+    local misc = workspace:FindFirstChild("Misc")
+    if not misc then return end
+
+    for folderName in pairs(strictFolderNames) do
+        local folder = misc:FindFirstChild(folderName)
+        if folder then
+            antiLagState.TransientFolders[#antiLagState.TransientFolders + 1] = folder
+        end
+    end
+    antiLagState.EffectsFolder = misc:FindFirstChild("Effects")
+end
+
+local function isStrictTransientInstance(instance)
+    if not instance or not instance.Parent then return false end
+
+    for _, folder in ipairs(antiLagState.TransientFolders) do
+        if folder.Parent and instance ~= folder and instance:IsDescendantOf(folder) then
+            if folder.Name == "Simulation"
+                and instance.Parent == folder
+                and instance:IsA("Folder") then
+                return false
+            end
+            return true
+        end
+    end
+
+    return strictEffectClasses[instance.ClassName] == true
+        and instance:IsDescendantOf(workspace)
+end
+
+local function clearStrictTransientFolders()
+    refreshStrictFolders()
+    for _, folder in ipairs(antiLagState.TransientFolders) do
+        if folder.Name == "Simulation" then
+            for _, bucket in ipairs(folder:GetChildren()) do
+                if bucket:IsA("Folder") then
+                    for _, instance in ipairs(bucket:GetChildren()) do
+                        pcall(instance.Destroy, instance)
+                    end
+                else
+                    pcall(bucket.Destroy, bucket)
+                end
+            end
+        else
+            for _, instance in ipairs(folder:GetChildren()) do
+                pcall(instance.Destroy, instance)
+            end
+        end
+    end
+end
+
+local function shouldDestroyFallbackTransient(instance)
+    if not antiLagState.Enabled or antiLagState.StrictEnabled
+        or not instance or not instance.Parent then
+        return false
+    end
+    if #antiLagState.TransientFolders == 0 then
+        refreshStrictFolders()
+    end
+    if not isStrictTransientInstance(instance) then
+        return false
+    end
+
+    local now = os.clock()
+    if now - antiLagState.FallbackWindowStarted >= antiLagState.FallbackWindowDuration then
+        antiLagState.FallbackWindowStarted = now
+        antiLagState.FallbackWindowCount = 0
+    end
+    antiLagState.FallbackWindowCount = antiLagState.FallbackWindowCount + 1
+
+    if antiLagState.FallbackWindowCount >= antiLagState.FallbackBurstLimit then
+        antiLagState.FallbackQuarantinedUntil = now + antiLagState.FallbackQuarantineDuration
+    end
+    return now < antiLagState.FallbackQuarantinedUntil
+end
+
+local function cleanAntiLagCache(now)
+    for key, expiresAt in pairs(antiLagState.SuppressedPackets) do
+        if expiresAt <= now then
+            antiLagState.SuppressedPackets[key] = nil
+        end
+    end
+    for actionId, expiresAt in pairs(antiLagState.SuppressedActionIds) do
+        if expiresAt <= now then
+            antiLagState.SuppressedActionIds[actionId] = nil
+        end
+    end
+end
+
+local function classifyLagAbility(abilityModule)
+    if typeof(abilityModule) ~= "Instance" then
+        return false
+    end
+
+    local cached = antiLagState.ProtectedModuleCache[abilityModule]
+    if cached ~= nil then
+        return cached
+    end
+
+    local characters = antiLagState.CharactersFolder
+    local isCharacterModule = abilityModule:IsA("ModuleScript")
+        and characters ~= nil
+        and abilityModule:IsDescendantOf(characters)
+    local isWallCombo = isCharacterModule and abilityModule.Name == "WallCombo"
+    local isLagServerV2 = abilityModule == antiLagState.LagServerV2Module
+    local classification
+
+    if isLagServerV2 then
+        classification = "AlwaysBlock"
+    elseif isWallCombo then
+        classification = "KnownLagger"
+    elseif isCharacterModule then
+        classification = "Ability"
+    else
+        classification = false
+    end
+
+    antiLagState.ProtectedModuleCache[abilityModule] = classification
+    return classification
+end
+
+local function storeBoundedSuppression(map, order, headField, tailField, key, expiresAt)
+    if map[key] == nil then
+        local tail = antiLagState[tailField] + 1
+        antiLagState[tailField] = tail
+        order[tail] = key
+    end
+    map[key] = expiresAt
+
+    local head = antiLagState[headField]
+    local tail = antiLagState[tailField]
+    local maximum = antiLagState.MaximumSuppressedEntries
+
+    while tail - head + 1 > maximum do
+        local oldestKey = order[head]
+        order[head] = nil
+        head = head + 1
+        if oldestKey ~= nil then
+            map[oldestKey] = nil
+        end
+    end
+
+    if head > 1024 then
+        local remaining = tail - head + 1
+        if remaining > 0 then
+            table.move(order, head, tail, 1, order)
+        end
+        for index = math.max(remaining + 1, 1), tail do
+            order[index] = nil
+        end
+        head = 1
+        tail = math.max(remaining, 0)
+    end
+
+    antiLagState[headField] = head
+    antiLagState[tailField] = tail
+end
+
+local function suppressLagPacket(sourceCharacter, actionId, now)
+    local expiresAt = now + antiLagState.PacketLifetime
+    local packetKey = antiLagPacketKey(sourceCharacter and sourceCharacter.Name or "", actionId)
+
+    storeBoundedSuppression(
+        antiLagState.SuppressedPackets,
+        antiLagState.SuppressedPacketOrder,
+        "SuppressedPacketHead",
+        "SuppressedPacketTail",
+        packetKey,
+        expiresAt
+    )
+
+    if actionId ~= nil then
+        storeBoundedSuppression(
+            antiLagState.SuppressedActionIds,
+            antiLagState.SuppressedActionOrder,
+            "SuppressedActionHead",
+            "SuppressedActionTail",
+            tostring(actionId),
+            expiresAt
+        )
+    end
+
+    antiLagState.BlockedCalls = (antiLagState.BlockedCalls or 0) + 1
+end
+
+local function shouldBlockLagAbility(sourceCharacter, abilityModule, actionId)
+    if sourceCharacter == LocalPlayer.Character
+        or (not antiLagState.Enabled and not antiLagState.StrictEnabled) then
+        return false
+    end
+
+    local now = os.clock()
+    if antiLagState.StrictEnabled then
+        antiLagState.BlockedCalls = (antiLagState.BlockedCalls or 0) + 1
+        return true
+    end
+
+    local classification = classifyLagAbility(abilityModule)
+    if not classification then
+        return false
+    end
+
+    if classification == "AlwaysBlock" then
+        antiLagState.BlockedCalls = (antiLagState.BlockedCalls or 0) + 1
+        return true
+    end
+
+    local sourceState = sourceCharacter and antiLagState.Sources[sourceCharacter]
+    if not sourceState then
+        sourceState = {
+            LastAccepted = 0,
+            SeenIds = {},
+            WindowStarted = now,
+            WindowCount = 0,
+            LastModule = nil,
+            LastModuleTime = 0,
+            RapidCount = 0,
+            QuarantinedUntil = 0,
+        }
+        if sourceCharacter then
+            antiLagState.Sources[sourceCharacter] = sourceState
+        end
+    end
+
+    local actionKey = actionId ~= nil and tostring(actionId) or nil
+    local duplicate = actionKey ~= nil and (sourceState.SeenIds[actionKey] or 0) > now
+    local knownLagger = classification == "KnownLagger"
+
+    if not sourceCharacter
+        or duplicate
+        or now < (sourceState.QuarantinedUntil or 0) then
+        suppressLagPacket(sourceCharacter, actionId, now)
+        return true
+    end
+
+    if knownLagger then
+        if now - sourceState.LastAccepted < antiLagState.MinimumAbilityInterval then
+            suppressLagPacket(sourceCharacter, actionId, now)
+            return true
+        end
+    else
+        if not Players:GetPlayerFromCharacter(sourceCharacter) then
+            return false
+        end
+
+        if now - (sourceState.WindowStarted or 0) >= antiLagState.GenericWindowDuration then
+            sourceState.WindowStarted = now
+            sourceState.WindowCount = 0
+        end
+        sourceState.WindowCount = (sourceState.WindowCount or 0) + 1
+
+        if sourceState.LastModule == abilityModule
+            and now - (sourceState.LastModuleTime or 0) < antiLagState.GenericRapidInterval then
+            sourceState.RapidCount = (sourceState.RapidCount or 0) + 1
+        else
+            sourceState.RapidCount = 1
+        end
+        sourceState.LastModule = abilityModule
+        sourceState.LastModuleTime = now
+
+        local exceededWindow = sourceState.WindowCount >= antiLagState.GenericWindowLimit
+        local exceededRapid = sourceState.RapidCount >= antiLagState.GenericRapidLimit
+        if exceededWindow or exceededRapid then
+            sourceState.QuarantinedUntil = now + antiLagState.GenericQuarantineDuration
+            suppressLagPacket(sourceCharacter, actionId, now)
+            return true
+        end
+    end
+
+    sourceState.LastAccepted = now
+    if actionKey then
+        sourceState.SeenIds[actionKey] = now + antiLagState.PacketLifetime
+    end
+    if now - (antiLagState.LastCleanup or 0) >= 5 then
+        antiLagState.LastCleanup = now
+        cleanAntiLagCache(now)
+        for seenId, expiresAt in pairs(sourceState.SeenIds) do
+            if expiresAt <= now then
+                sourceState.SeenIds[seenId] = nil
+            end
+        end
+    end
+    return false
+end
+
+local function shouldBlockIndexedAction(abilityModule, actionId)
+    if not antiLagState.Enabled and not antiLagState.StrictEnabled then
+        return false
+    end
+    local classification = classifyLagAbility(abilityModule)
+    if antiLagState.StrictEnabled and classification then
+        return true
+    end
+    if classification == "AlwaysBlock" then
+        return true
+    end
+    if not classification then
+        return false
+    end
+    return (antiLagState.SuppressedActionIds[tostring(actionId)] or 0) > os.clock()
+end
+
+local function shouldBlockDash(sourceCharacter)
+    if (not antiLagState.Enabled and not antiLagState.StrictEnabled)
+        or not sourceCharacter
+        or sourceCharacter == LocalPlayer.Character
+        or not Players:GetPlayerFromCharacter(sourceCharacter) then
+        return false
+    end
+
+    if antiLagState.StrictEnabled then
+        return true
+    end
+
+    local now = os.clock()
+    local lastDash = antiLagState.DashSources[sourceCharacter] or 0
+    antiLagState.DashSources[sourceCharacter] = now
+    return now - lastDash < antiLagState.MinimumDashInterval
+end
+
+local function shouldBlockReplication(sourceCharacter, replicatedCFrame)
+    if (not antiLagState.Enabled and not antiLagState.StrictEnabled)
+        or sourceCharacter == LocalPlayer.Character
+        or not sourceCharacter
+        or not Players:GetPlayerFromCharacter(sourceCharacter) then
+        return false
+    end
+
+    if typeof(replicatedCFrame) ~= "CFrame" then
+        return false
+    end
+
+    local position = replicatedCFrame.Position
+    local limit = antiLagState.MaximumCoordinate
+    return position.X ~= position.X
+        or position.Y ~= position.Y
+        or position.Z ~= position.Z
+        or math.abs(position.X) > limit
+        or math.abs(position.Y) > limit
+        or math.abs(position.Z) > limit
+end
+
+local function destroySuppressedInstance(instance)
+    if (not antiLagState.Enabled and not antiLagState.StrictEnabled)
+        or not instance
+        or not instance.Parent then
+        return
+    end
+
+    if antiLagState.StrictEnabled then
+        if #antiLagState.TransientFolders == 0 then
+            refreshStrictFolders()
+        end
+        if isStrictTransientInstance(instance) then
+            pcall(instance.Destroy, instance)
+            return
+        end
+    end
+
+    local owner = instance:GetAttribute("Owner")
+    local actionId = instance:GetAttribute("ID")
+    if owner == nil or actionId == nil then
+        return
+    end
+
+    if (antiLagState.SuppressedPackets[antiLagPacketKey(owner, actionId)] or 0) > os.clock() then
+        pcall(instance.Destroy, instance)
+    end
+end
+
+antiLagState.ShouldBlockAbility = shouldBlockLagAbility
+antiLagState.ShouldBlockAction = shouldBlockIndexedAction
+antiLagState.ShouldBlockDash = shouldBlockDash
+antiLagState.ShouldBlockReplication = shouldBlockReplication
+antiLagState.DestroySuppressedInstance = destroySuppressedInstance
+antiLagState.ShouldBlock = shouldBlockLagAbility
+antiLagState.ShouldBlockIndexedAction = shouldBlockIndexedAction
+antiLagState.DestroyInstance = destroySuppressedInstance
+
+local function installAntiLagServer()
+    local characters = ReplicatedStorage:FindFirstChild("Characters")
+    if not characters then
+        return false
+    end
+
+    antiLagState.CharactersFolder = characters
+    refreshStrictFolders()
+    local mob = characters:FindFirstChild("Mob")
+    local abilities = mob and mob:FindFirstChild("Abilities")
+    antiLagState.LagServerV2Module = abilities and abilities:FindFirstChild("4")
+
+    for _, characterFolder in ipairs(characters:GetChildren()) do
+        local wallCombo = characterFolder:FindFirstChild("WallCombo")
+        if wallCombo and wallCombo:IsA("ModuleScript") then
+            antiLagState.ProtectedModuleCache[wallCombo] = "KnownLagger"
+        end
+    end
+    if antiLagState.LagServerV2Module then
+        antiLagState.ProtectedModuleCache[antiLagState.LagServerV2Module] = "AlwaysBlock"
+    end
+
+    local combatScripts = LocalPlayer:WaitForChild("PlayerScripts"):FindFirstChild("Combat")
+    if not combatScripts then
+        return false
+    end
+
+    if not antiLagState.Installed and type(hookfunction) == "function" then
+        local abilityScript = combatScripts:FindFirstChild("Ability")
+        local ok, abilityRuntime = pcall(require, abilityScript)
+        if ok and type(abilityRuntime) == "table" and type(abilityRuntime.Run) == "function" then
+            local originalRun
+            local protectedWrapper = function(sourceCharacter, abilityModule, actionId, ...)
+                local blocker = antiLagState.ShouldBlockAbility
+                if blocker and blocker(sourceCharacter, abilityModule, actionId) then
+                    return nil
+                end
+                return originalRun(sourceCharacter, abilityModule, actionId, ...)
+            end
+            local wrapper = function(sourceCharacter, abilityModule, actionId, ...)
+                return protectedWrapper(sourceCharacter, abilityModule, actionId, ...)
+            end
+            originalRun = hookfunction(abilityRuntime.Run, newcclosure and newcclosure(wrapper) or wrapper)
+            antiLagState.OriginalRun = originalRun
+            antiLagState.Installed = true
+        end
+    end
+
+    local getEnvironment = getsenv or (debug and debug.getsafeenv)
+    if not antiLagState.ActionHookInstalled and type(hookfunction) == "function" and getEnvironment then
+        pcall(function()
+            local environment = getEnvironment(combatScripts:WaitForChild("Action"))
+            local target = environment and environment.addToIndex
+            if type(target) ~= "function" then return end
+            local original
+            local protectedWrapper = function(index, abilityModule, abilityPath, actionNumber, actionId, ...)
+                local blocker = antiLagState.ShouldBlockAction
+                if blocker and blocker(abilityModule, actionId) then return nil end
+                return original(index, abilityModule, abilityPath, actionNumber, actionId, ...)
+            end
+            local wrapper = function(index, abilityModule, abilityPath, actionNumber, actionId, ...)
+                return protectedWrapper(index, abilityModule, abilityPath, actionNumber, actionId, ...)
+            end
+            original = hookfunction(target, newcclosure and newcclosure(wrapper) or wrapper)
+            antiLagState.OriginalAddToIndex = original
+            antiLagState.ActionHookInstalled = true
+        end)
+    end
+
+    if not antiLagState.DashHookInstalled and type(hookfunction) == "function" and getEnvironment then
+        pcall(function()
+            local environment = getEnvironment(combatScripts:WaitForChild("Dash"))
+            local target = environment and environment.runAnimation
+            if type(target) ~= "function" then return end
+            local original
+            local protectedWrapper = function(sourceCharacter, ...)
+                local blocker = antiLagState.ShouldBlockDash
+                if blocker and blocker(sourceCharacter) then return nil end
+                return original(sourceCharacter, ...)
+            end
+            local wrapper = function(sourceCharacter, ...)
+                return protectedWrapper(sourceCharacter, ...)
+            end
+            original = hookfunction(target, newcclosure and newcclosure(wrapper) or wrapper)
+            antiLagState.OriginalRunAnimation = original
+            antiLagState.DashHookInstalled = true
+        end)
+    end
+
+    if not antiLagState.ReplicationHookInstalled and type(hookfunction) == "function" and getEnvironment then
+        pcall(function()
+            local characterScripts = LocalPlayer.PlayerScripts:FindFirstChild("Character")
+            local scriptInstance = characterScripts and characterScripts:FindFirstChild("FullCustomReplication")
+            local environment = scriptInstance and getEnvironment(scriptInstance)
+            local target = environment and environment.addToIndex
+            if type(target) ~= "function" then return end
+            local original
+            local protectedWrapper = function(sourceCharacter, timestamp, replicatedCFrame, ...)
+                local blocker = antiLagState.ShouldBlockReplication
+                if blocker and blocker(sourceCharacter, replicatedCFrame) then return nil end
+                return original(sourceCharacter, timestamp, replicatedCFrame, ...)
+            end
+            local wrapper = function(sourceCharacter, timestamp, replicatedCFrame, ...)
+                return protectedWrapper(sourceCharacter, timestamp, replicatedCFrame, ...)
+            end
+            original = hookfunction(target, newcclosure and newcclosure(wrapper) or wrapper)
+            antiLagState.OriginalReplicationAddToIndex = original
+            antiLagState.ReplicationHookInstalled = true
+        end)
+    end
+
+    antiLagState.HasPrimaryHook = antiLagState.Installed == true
+    antiLagState.MobileFallback = not antiLagState.HasPrimaryHook
+
+    return true
+end
+
+local function updateAntiLagDescendantConnection()
+    local shouldConnect = antiLagState.Enabled or antiLagState.StrictEnabled
+    if shouldConnect and not antiLagState.DescendantConnection then
+        refreshStrictFolders()
+        local connectionRoot = workspace:FindFirstChild("Misc") or workspace
+        antiLagState.DescendantRoot = connectionRoot
+        antiLagState.DescendantConnection = connectionRoot.DescendantAdded:Connect(function(instance)
+            if antiLagState.StrictEnabled then
+                if #antiLagState.TransientFolders == 0 then
+                    refreshStrictFolders()
+                end
+                if isStrictTransientInstance(instance) then
+                    pcall(instance.Destroy, instance)
+                    return
+                end
+            end
+
+            if shouldDestroyFallbackTransient(instance) then
+                pcall(instance.Destroy, instance)
+                antiLagState.FallbackBlocked = (antiLagState.FallbackBlocked or 0) + 1
+                return
+            end
+
+            local shouldInspect = antiLagState.Enabled and instance:GetAttribute("ID") ~= nil
+            if shouldInspect then
+                task.defer(function()
+                    local destroy = antiLagState.DestroySuppressedInstance
+                    if destroy then destroy(instance) end
+                end)
+            end
+        end)
+    elseif not shouldConnect and antiLagState.DescendantConnection then
+        antiLagState.DescendantConnection:Disconnect()
+        antiLagState.DescendantConnection = nil
+        antiLagState.DescendantRoot = nil
+    end
+end
+
+local function clearAntiLagRuntimeState()
+    table.clear(antiLagState.SuppressedPackets)
+    table.clear(antiLagState.SuppressedActionIds)
+    table.clear(antiLagState.SuppressedPacketOrder)
+    table.clear(antiLagState.SuppressedActionOrder)
+    antiLagState.SuppressedPacketHead = 1
+    antiLagState.SuppressedPacketTail = 0
+    antiLagState.SuppressedActionHead = 1
+    antiLagState.SuppressedActionTail = 0
+    antiLagState.Sources = setmetatable({}, {__mode = "k"})
+    antiLagState.DashSources = setmetatable({}, {__mode = "k"})
+    antiLagState.FallbackWindowStarted = 0
+    antiLagState.FallbackWindowCount = 0
+    antiLagState.FallbackQuarantinedUntil = 0
+end
+
+local function setAntiLagServerEnabled(enabled)
+    antiLagState.Enabled = enabled == true
+    if antiLagState.Enabled then
+        task.spawn(function()
+            pcall(installAntiLagServer)
+            updateAntiLagDescendantConnection()
+        end)
+    else
+        updateAntiLagDescendantConnection()
+        if not antiLagState.StrictEnabled then
+            clearAntiLagRuntimeState()
+        end
+    end
+end
+
+local function setAntiLagServerV2Enabled(enabled)
+    antiLagState.StrictEnabled = enabled == true
+    if antiLagState.StrictEnabled then
+        task.spawn(function()
+            pcall(installAntiLagServer)
+            updateAntiLagDescendantConnection()
+            clearStrictTransientFolders()
+        end)
+    else
+        updateAntiLagDescendantConnection()
+        if not antiLagState.Enabled then
+            clearAntiLagRuntimeState()
+        end
+    end
+end
+
+antiLagState.SetEnabled = setAntiLagServerEnabled
+antiLagState.SetStrictEnabled = setAntiLagServerV2Enabled
+
+Library:OnUnload(function()
+    antiLagState.Enabled = false
+    antiLagState.StrictEnabled = false
+    updateAntiLagDescendantConnection()
+    clearAntiLagRuntimeState()
+end)
+end
+
+Groups.RageAntiLag:AddToggle("AntiLagServerToggle", {
+    Text = "防滞后",
+    Default = false,
+    Callback = function(Value)
+        local environment = getgenv and getgenv() or _G
+        local state = environment.__ServerLagGuardState
+        if state and state.SetEnabled then
+            state.SetEnabled(Value)
+        end
+    end,
+})
+
+Groups.RageAntiLag:AddToggle("AntiLagServerV2Toggle", {
+    Text = "防卡 V2",
+    Default = false,
+    Callback = function(Value)
+        local environment = getgenv and getgenv() or _G
+        local state = environment.__ServerLagGuardState
+        if state and state.SetStrictEnabled then
+            state.SetStrictEnabled(Value)
+        end
+    end,
+})
+
+
+Groups.RageLagServer:AddToggle("ServerLagV3Toggle", {
+    Text = "卡服 V2",
+    Default = false,
+    Callback = function(Value)
+        if Value then
+            ServerLagV3Controller.Start()
+        else
+            ServerLagV3Controller.Stop()
+        end
+    end,
+})
+
+do
+local FakeLagToggle
+FakeLagToggle = Groups.RageFakeLag:AddToggle("FakeLagToggle", {
+    Text = "假延迟",
+    Default = false,
+    Callback = function(value)
+        if value then
+            if not FakeLagController.Start() then
+                task.defer(function()
+                    if FakeLagToggle and FakeLagToggle.Value == true then
+                        FakeLagToggle:SetValue(false)
+                    end
+                end)
+            end
+        else
+            FakeLagController.Stop()
+        end
+    end,
+})
+
+Groups.RageFakeLag:AddSlider("FakeLagIntervalMs", {
+    Text = "假延迟区间",
+    Default = 200,
+    Min = 50,
+    Max = 1000,
+    Rounding = 0,
+    Suffix = " ms",
+    Callback = function(value)
+        FakeLagController.SetInterval(value / 1000)
+    end,
+})
+
+local ServerPositionGhostToggle
+ServerPositionGhostToggle = Groups.RageFakeLag:AddToggle("ServerPositionGhostToggle", {
+    Text = "显示服务器位置",
+    Default = false,
+    Callback = function(value)
+        if not FakeLagController.SetGhostEnabled(value) and value then
+            task.defer(function()
+                if ServerPositionGhostToggle
+                    and ServerPositionGhostToggle.Value == true then
+                    ServerPositionGhostToggle:SetValue(false)
+                end
+            end)
+        end
+    end,
+})
+
+end
+
+Library:OnUnload(function()
+    ServerLagV3Controller.Stop()
+    FakeLagController.Stop()
+    FakeLagController.DisableInvisible()
+    FakeLagController.DestroyGhost()
+end)
+
+
+local WallComboConfig = {
+    WallComboEnabled = false,
+    WallComboMethod = "Method 1",
+    WallComboModule1 = nil,
+    coreModule = nil,
+    renderConnectionName = "WallComboV2",
+    WallComboActionIDCounter = 0,
+    WallComboIgnoreFriends = false,
+    WallComboDelay = 0.016,
+    LastWallComboExecution = 0,
+}
+
+local function ensureWallComboModules()
+    if not WallComboConfig.WallComboModule1 then
+        local success, result = RunWithIdentity(8, function()
+            return require(LocalPlayer.PlayerScripts.Combat.Melee)
+        end)
+        if success and type(result) == "table" and result.WallCombo then
+            WallComboConfig.WallComboModule1 = result
+        end
+    end
+
+    if not WallComboConfig.coreModule then
+        local core = RemoteCache.Core
+        if type(core) ~= "table" then
+            local success, result = RunWithIdentity(8, function()
+                return require(ReplicatedStorage.Core)
+            end)
+            if success and type(result) == "table" then
+                core = result
+                RemoteCache.Core = result
+            end
+        end
+        WallComboConfig.coreModule = core
+    end
+
+    return WallComboConfig.WallComboModule1 ~= nil
+        and WallComboConfig.coreModule ~= nil
+end
+
+local function WC_GetCurrentCharacter()
+    local success, result = pcall(function()
+        return LocalPlayer.Data.Character.Value
+    end)
+    
+    if success and result then
+        return result
+    end
+    return "Unknown"
+end
+
+local function WC_HasWallCombo(characterName)
+    local success, result = pcall(function()
+        local charactersFolder = ReplicatedStorage:WaitForChild("Characters")
+        if not charactersFolder:FindFirstChild(characterName) then
+            return false
+        end
+        
+        local characterFolder = charactersFolder[characterName]
+        return characterFolder:FindFirstChild("WallCombo") ~= nil
+    end)
+    
+    return success and result
+end
+
+local function WC_GenerateActionID()
+    WallComboConfig.WallComboActionIDCounter = WallComboConfig.WallComboActionIDCounter + 1
+    return WallComboConfig.WallComboActionIDCounter + math.random(1000, 5000)
+end
+
+local function WC_FindNearestPlayer()
+    local localData = SharedRuntime:GetCharacterData(LocalPlayer)
+    local humanoidRootPart = localData and localData.Root
+    if not humanoidRootPart then return nil end
+    
+    local nearestPlayer = nil
+    local shortestDistance = math.huge
+    
+    SharedRuntime:ForEachAliveTarget(function(player, _, distance)
+        if distance < shortestDistance
+            and not (WallComboConfig.WallComboIgnoreFriends
+                and LocalPlayer:IsFriendsWith(player.UserId)) then
+            shortestDistance = distance
+            nearestPlayer = player
+        end
+    end, humanoidRootPart, 50)
+    
+    return nearestPlayer
+end
+
+
+local function WC_GetWallPosition()
+    local character = LocalPlayer.Character
+    if not character then return Vector3.new(0, 0, 0) end
+    
+    local humanoidRootPart = character:FindFirstChild("HumanoidRootPart")
+    if not humanoidRootPart then return Vector3.new(0, 0, 0) end
+    
+    local lookVector = humanoidRootPart.CFrame.LookVector
+    local wallPosition = humanoidRootPart.Position + (lookVector * 5)
+    
+    return wallPosition
+end
+
+local function WC_GetFromCFrame()
+    local character = LocalPlayer.Character
+    if not character then return CFrame.new() end
+    
+    local humanoidRootPart = character:FindFirstChild("HumanoidRootPart")
+    if not humanoidRootPart then return CFrame.new() end
+    
+    return humanoidRootPart.CFrame
+end
+
+local function wallcomboMethod1()
+    local currentCharacter = WC_GetCurrentCharacter()
+    
+    if not WC_HasWallCombo(currentCharacter) then
+        return false
+    end
+    
+    local targetPlayer = WC_FindNearestPlayer()
+    if not targetPlayer or not targetPlayer.Character then
+        return false
+    end
+    
+    local localChar = LocalPlayer.Character
+    if not localChar then return false end
+    
+    local success = pcall(function()
+        local abilityObject = ReplicatedStorage:WaitForChild("Characters"):WaitForChild(currentCharacter):WaitForChild("WallCombo")
+        local abilityRemote = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("Abilities"):WaitForChild("Ability")
+        local combatRemote = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("Combat"):WaitForChild("Action")
+        
+        local actionId = WC_GenerateActionID()
+        local serverTime = tick()
+        local wallPosition = WC_GetWallPosition()
+        local fromCFrame = WC_GetFromCFrame()
+
+        local abilityArgs = {
+            abilityObject,
+            actionId,
+            [4] = targetPlayer.Character,
+            [5] = wallPosition
+        }
+        abilityRemote:FireServer(unpack(abilityArgs))
+
+        local combatArgs1 = {
+            abilityObject,
+            "Characters:" .. currentCharacter .. ":WallCombo",
+            1,
+            actionId,
+            {
+                HitboxCFrames = {},
+                BestHitCharacter = targetPlayer.Character,
+                HitCharacters = {targetPlayer.Character},
+                Ignore = {},
+                DeathInfo = {},
+                BlockedCharacters = {},
+                HitInfo = {
+                    IsFacing = true,
+                    GetUp = true,
+                    IsInFront = true,
+                    Blocked = false
+                },
+                ServerTime = serverTime,
+                Actions = {},
+                FromCFrame = fromCFrame
+            },
+            "Action" .. math.random(1000, 9999),
+            0
+        }
+        combatRemote:FireServer(unpack(combatArgs1))
+
+        local combatArgs2 = {
+            abilityObject,
+            "Characters:" .. currentCharacter .. ":WallCombo",
+            2,
+            actionId,
+            {
+                HitboxCFrames = {CFrame.new(wallPosition)},
+                BestHitCharacter = targetPlayer.Character,
+                HitCharacters = {targetPlayer.Character},
+                Ignore = {ActionNumber1 = {targetPlayer.Character}},
+                DeathInfo = {},
+                BlockedCharacters = {},
+                HitInfo = {IsFacing = true, IsInFront = true, Blocked = false},
+                ServerTime = serverTime,
+                Actions = {ActionNumber1 = {}},
+                FromCFrame = fromCFrame
+            },
+            "Action" .. math.random(1000, 9999)
+        }
+        combatRemote:FireServer(unpack(combatArgs2))
+
+        local combatArgs3 = {
+            abilityObject,
+            "Characters:" .. currentCharacter .. ":WallCombo",
+            3,
+            actionId,
+            {
+                HitboxCFrames = {CFrame.new(wallPosition)},
+                BestHitCharacter = targetPlayer.Character,
+                HitCharacters = {targetPlayer.Character},
+                Ignore = {ActionNumber1 = {targetPlayer.Character}},
+                DeathInfo = {},
+                BlockedCharacters = {},
+                HitInfo = {IsFacing = true, IsInFront = true, Blocked = false},
+                ServerTime = serverTime,
+                Actions = {ActionNumber1 = {}},
+                FromCFrame = fromCFrame
+            },
+            "Action" .. math.random(1000, 9999)
+        }
+        combatRemote:FireServer(unpack(combatArgs3))
+
+        local combatArgs4 = {
+            abilityObject,
+            "Characters:" .. currentCharacter .. ":WallCombo",
+            4,
+            actionId,
+            {
+                HitboxCFrames = {CFrame.new(wallPosition), CFrame.new(wallPosition)},
+                BestHitCharacter = targetPlayer.Character,
+                HitCharacters = {targetPlayer.Character},
+                Ignore = {},
+                DeathInfo = {},
+                BlockedCharacters = {},
+                HitInfo = {IsFacing = true, IsInFront = true, Blocked = false},
+                ServerTime = serverTime,
+                Actions = {
+                    ActionNumber1 = {
+                        [targetPlayer.Name] = {
+                            StartCFrameStr = tostring(CFrame.new(targetPlayer.Character.HumanoidRootPart.Position)),
+                            ImpulseVelocity = Vector3.new(-67499, 150000, 307),
+                            AbilityName = "组合墙",
+                            RotVelocityStr = "0.000000,0.000000,-0.000000",
+                            VelocityStr = "0.000000,0.000000,0.000000",
+                            Gravity = 200000,
+                            RotImpulseVelocity = Vector3.new(8977, -5293, 6185),
+                            Seed = math.random(100000000, 999999999),
+                            LookVectorStr = tostring(fromCFrame.LookVector),
+                            Duration = 2
+                        }
+                    }
+                },
+                FromCFrame = fromCFrame
+            },
+            "Action" .. math.random(1000, 9999),
+            0.1
+        }
+        combatRemote:FireServer(unpack(combatArgs4))
+    end)
+    
+    return success
+end
+
+local function wallcomboMethod2()
+    if not WallComboConfig.coreModule then return end
+
+    local character = LocalPlayer.Character
+    if not character then return end
+
+    local head = character:FindFirstChild("Head")
+    if not head then return end
+
+    local char = LocalPlayer.Data.Character
+    local chars = ReplicatedStorage.Characters
+
+    local res = WallComboConfig.coreModule.Get("Combat","Hit").Box(nil, character, {Size = Vector3.new(50,50,50)})
+    if res then
+        if WallComboConfig.WallComboIgnoreFriends then
+            local targetPlayer = Players:GetPlayerFromCharacter(res)
+            if targetPlayer and LocalPlayer:IsFriendsWith(targetPlayer.UserId) then
+                return
+            end
+        end
+        
+        pcall(WallComboConfig.coreModule.Get("Combat","Ability").Activate,
+            chars[char.Value].WallCombo,
+            res,
+            head.Position + Vector3.new(0,0,2.5)
+        )
+    end
+end
+
+local executeWallCombo = function()
+    if not WallComboConfig.WallComboEnabled then return end
+
+    local now = os.clock()
+    if now - WallComboConfig.LastWallComboExecution < WallComboConfig.WallComboDelay then
+        return
+    end
+    WallComboConfig.LastWallComboExecution = now
+
+    RunWithIdentity(5, function()
+        if WallComboConfig.WallComboMethod == "Method 1" then
+            wallcomboMethod1()
+        else
+            wallcomboMethod2()
+        end
+    end)
+end
+
+local WallComboDropdown = Groups.RageWallCombo:AddDropdown("WallComboMethod", {
+    Text = "组合墙方法",
+    Values = {"Method 1", "Method 2"},
+    Multi = false,
+    Default = 1,
+})
+
+WallComboDropdown:OnChanged(function(Value)
+    WallComboConfig.WallComboMethod = Value
+    
+    if WallComboConfig.WallComboEnabled then
+        if Value == "Method 1" then
+            KillAuraConfig.KillAuraRangeEnabled = true
+            startKillAuraRange()
+        else
+            KillAuraConfig.KillAuraRangeEnabled = false
+            stopKillAuraRange()
+        end
+    end
+end)
+
+Groups.RageWallCombo:AddSlider("WallComboSpeed", {
+    Text = "组合墙速度(ms)",
+    Default = 16,
+    Min = 1,
+    Max = 1000,
+    Rounding = 0,
+    Suffix = " ms",
+    Callback = function(Value)
+        WallComboConfig.WallComboDelay = Value / 1000
+    end,
+})
+
+local wallcomboTogg
+wallcomboTogg = Groups.RageWallCombo:AddToggle("WallcomboToggle", {
+    Text = "组合墙",
+    Default = false,
+    Callback = function(Value)
+        if Value and not ensureWallComboModules() then
+            WallComboConfig.WallComboEnabled = false
+            Library:Notify("WallCombo unavailable: combat modules could not be loaded.", 3)
+            task.defer(function()
+                if wallcomboTogg and wallcomboTogg.Value == true then
+                    wallcomboTogg:SetValue(false)
+                end
+            end)
+            return
+        end
+        WallComboConfig.WallComboEnabled = Value
+
+        if Value then
+            WallComboConfig.LastWallComboExecution = 0
+            if WallComboConfig.WallComboMethod == "Method 1" then
+                KillAuraConfig.KillAuraRangeEnabled = true
+                startKillAuraRange()
+            end
+            RunService:BindToRenderStep(WallComboConfig.renderConnectionName,Enum.RenderPriority.Input.Value,executeWallCombo)
+        else
+            KillAuraConfig.KillAuraRangeEnabled = false
+            stopKillAuraRange()
+            RunService:UnbindFromRenderStep(WallComboConfig.renderConnectionName)
+        end
+    end
+})
+
+wallcomboTogg:AddKeyPicker("Wallcombobind", {
+    Text = "组合墙按键绑定",
+    NoUI = true,
+    Mode = "Toggle",
+    Default = "None",
+    SyncToggleState = true,
+})
+
+Groups.RageWallCombo:AddButton("重置键位绑定", function()
+    Options.Wallcombobind:SetValue({ "None", "Toggle", {} })
+end)
+
+Groups.RageWallCombo:AddToggle("WallComboIgnoreFriendsToggle", {
+    Text = "忽略好友",
+    Default = false,
+    Callback = function(Value)
+        WallComboConfig.WallComboIgnoreFriends = Value
+    end
+})
+
+
+
+local AbilitySpamModule = {
+    enabled = false,
+    selectedAbility = "All",
+    spamSpeed = 0.1,
+    lastSpamTime = 0,
+    loopConnection = nil,
+    isTransformed = false,
+}
+local AbilityIgnoreFriends = false
+local Core = RemoteCache.Core or require(ReplicatedStorage:WaitForChild("Core"))
+RemoteCache.Core = RemoteCache.Core or Core
+
+function AbilitySpamModule:InitTransformTracking()
+    pcall(function()
+        self.isTransformed = LocalPlayer.Info.Transform.Value or false
+        
+        LocalPlayer.Info.Transform:GetPropertyChangedSignal("Value"):Connect(function()
+            self.isTransformed = LocalPlayer.Info.Transform.Value
+        end)
+    end)
+end
+
+function AbilitySpamModule:GetAbilityPath(characterName, abilityNumber)
+    local folderName = self.isTransformed and "Ultimates" or "Abilities"
+    return ReplicatedStorage:WaitForChild("Characters"):WaitForChild(characterName):WaitForChild(folderName):WaitForChild(tostring(abilityNumber))
+end
+
+function AbilitySpamModule:ReplaceAbilityString(str)
+    if self.isTransformed then
+        return string.gsub(str, "Abilities", "Ultimates")
+    end
+    return str
+end
+
+function AbilitySpamModule:GetCurrentCharacter()
+    local success, result = pcall(function()
+        return LocalPlayer.Data.Character.Value
+    end)
+    
+    if success and result then
+        return result
+    end
+    return "Unknown"
+end
+
+function AbilitySpamModule:HasAbilities(characterName, abilityNumber)
+    local success, result = pcall(function()
+        local charactersFolder = ReplicatedStorage:WaitForChild("Characters")
+        
+        if not charactersFolder:FindFirstChild(characterName) then
+            return false
+        end
+        
+        local characterFolder = charactersFolder[characterName]
+        local folderName = self.isTransformed and "Ultimates" or "Abilities"
+        local abilitiesFolder = characterFolder:FindFirstChild(folderName)
+        
+        if not abilitiesFolder then
+            return false
+        end
+        
+        if abilityNumber == "All" then
+            return abilitiesFolder:FindFirstChild("1") and 
+                   abilitiesFolder:FindFirstChild("2") and 
+                   abilitiesFolder:FindFirstChild("3") and 
+                   abilitiesFolder:FindFirstChild("4")
+        else
+            return abilitiesFolder:FindFirstChild(tostring(abilityNumber)) ~= nil
+        end
+    end)
+    
+    return success and result
+end
+
+function AbilitySpamModule:FindNearestTarget()
+    local localData = SharedRuntime:GetCharacterData(LocalPlayer)
+    local character = localData and localData.Character
+    if not character then return nil end
+    
+    local humanoidRootPart = localData.Root
+    if not humanoidRootPart then return nil end
+    
+    local nearestTarget = nil
+    local shortestDistance = math.huge
+    
+    SharedRuntime:ForEachAliveTarget(function(player, targetData, distance)
+        if distance < shortestDistance
+            and not (AbilityIgnoreFriends and LocalPlayer:IsFriendsWith(player.UserId)) then
+            shortestDistance = distance
+            nearestTarget = {
+                Player = player,
+                Character = targetData.Character,
+                HRP = targetData.Root
+            }
+        end
+    end, humanoidRootPart)
+    
+    local charactersFolder = workspace:FindFirstChild("Characters")
+    if charactersFolder then
+        local npcsFolder = charactersFolder:FindFirstChild("NPCs")
+        if npcsFolder then
+            for _, npc in pairs(npcsFolder:GetChildren()) do
+                if npc:IsA("Model") then
+                    local npcRoot = npc:FindFirstChild("HumanoidRootPart")
+                    local npcHumanoid = npc:FindFirstChild("Humanoid")
+                    
+                    if npcRoot and npcHumanoid then
+                        local health = npcHumanoid:GetAttribute("Health") or npcHumanoid.Health
+                        if health > 0 then
+                            local distance = (humanoidRootPart.Position - npcRoot.Position).Magnitude
+                            if distance < shortestDistance then
+                                shortestDistance = distance
+                                nearestTarget = {
+                                    Player = nil,
+                                    Character = npc,
+                                    HRP = npcRoot
+                                }
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    
+    return nearestTarget
+end
+
+function AbilitySpamModule:GetNearestCFrame()
+    local target = self:FindNearestTarget()
+    if target and target.HRP then
+        return target.HRP.CFrame
+    end
+    return CFrame.new(0, 0, 0)
+end
+
+function AbilitySpamModule:UseAbility1()
+    local currentCharacter = self:GetCurrentCharacter()
+    if not self:HasAbilities(currentCharacter, 1) then return false end
+    
+    local target = self:FindNearestTarget()
+    if not target then return false end
+
+    local targetCharacter = target.Character
+    local targetCFrame = target.HRP.CFrame
+    local targetPlayer = target.Player
+    
+    local abilityPath = self:GetAbilityPath(currentCharacter, 1)
+    local abilityString = self:ReplaceAbilityString(currentCharacter..":Abilities:1")
+    
+    pcall(function()
+        ReplicatedStorage.Remotes.Abilities.Ability:FireServer(abilityPath, 9000000)
+        
+        ReplicatedStorage.Remotes.Combat.Action:FireServer(
+            abilityPath,
+            abilityString,
+            1,
+            9000000,
+            {
+                HitboxCFrames = {targetCFrame, targetCFrame},
+                BestHitCharacter = targetCharacter,
+                HitCharacters = {targetCharacter},
+                Ignore = {},
+                DeathInfo = {},
+                BlockedCharacters = {},
+                HitInfo = {IsFacing = false, IsInFront = true, GetUp = false},
+                ServerTime = tick(),
+                Actions = {},
+                FromCFrame = targetCFrame
+            },
+            "Action181",
+            0
+        )
+        
+        local targetName = targetPlayer and targetPlayer.Name or targetCharacter.Name
+        ReplicatedStorage.Remotes.Combat.Action:FireServer(
+            abilityPath,
+            abilityString,
+            2,
+            9000000,
+            {
+                HitboxCFrames = {targetCFrame},
+                BestHitCharacter = targetCharacter,
+                HitCharacters = {targetCharacter},
+                Ignore = {},
+                DeathInfo = {},
+                BlockedCharacters = {},
+                HitInfo = {IsFacing = true, GetUp = false, IsInFront = true, Blocked = false},
+                ServerTime = tick(),
+                Actions = {
+                    ActionNumber1 = {
+                        [targetName] = {
+                            StartCFrameStr = tostring(targetCFrame),
+                            ImpulseVelocity = Vector3.new(146848, 100000, -30590),
+                            AbilityName = "1",
+                            RotVelocityStr = "0,0,0",
+                            VelocityStr = "0,0,0",
+                            Duration = 2,
+                            RotImpulseVelocity = Vector3.new(-1862, -1429, 1704),
+                            Seed = math.random(1, 1000000),
+                            LookVectorStr = "0.978985,0,-0.203931"
+                        }
+                    }
+                },
+                FromCFrame = targetCFrame
+            },
+            "Action185"
+        )
+    end)
+    
+    return true
+end
+
+function AbilitySpamModule:UseAbility2()
+    local currentCharacter = self:GetCurrentCharacter()
+    if not self:HasAbilities(currentCharacter, 2) then return false end
+    
+    local target = self:FindNearestTarget()
+    if not target then return false end
+
+    local targetCharacter = target.Character
+    local targetCFrame = target.HRP.CFrame
+    local targetPlayer = target.Player
+    
+    local abilityPath = self:GetAbilityPath(currentCharacter, 2)
+    local abilityString = self:ReplaceAbilityString(currentCharacter..":Abilities:2")
+    
+    pcall(function()
+        ReplicatedStorage.Remotes.Abilities.Ability:FireServer(abilityPath, 9000000)
+        
+        ReplicatedStorage.Remotes.Combat.Projectile:FireServer(
+            abilityPath,
+            abilityString,
+            1,
+            9000000,
+            {
+                FilterList = {},
+                StartCFrame = targetCFrame,
+                RunOnUpdate = function() end,
+                ServerTime = tick(),
+                RunBeforeActions = function() end
+            }
+        )
+        
+        ReplicatedStorage.Remotes.Character.DashAbility:FireServer(
+            targetCFrame,
+            abilityPath,
+            9000000,
+            1,
+            Vector3.new(0.85, 0, -0.52)
+        )
+        
+        local targetName = targetPlayer and targetPlayer.Name or targetCharacter.Name
+        ReplicatedStorage.Remotes.Combat.Action:FireServer(
+            abilityPath,
+            abilityString,
+            3,
+            9000000,
+            {
+                HitboxCFrames = {targetCFrame},
+                BestHitCharacter = targetCharacter,
+                HitCharacters = {targetCharacter},
+                Ignore = {},
+                DeathInfo = {},
+                RockCFrame = targetCFrame,
+                ServerTime = tick(),
+                HitInfo = {IsFacing = true, IsInFront = false, Blocked = false},
+                BlockedCharacters = {},
+                Actions = {
+                    ActionNumber1 = {
+                        [targetName] = {
+                            StartCFrameStr = tostring(targetCFrame),
+                            ImpulseVelocity = Vector3.new(0, 175000, 0),
+                            AbilityName = "2",
+                            RotVelocityStr = "0,0,0",
+                            VelocityStr = "0,0,0",
+                            Duration = 2,
+                            RotImpulseVelocity = Vector3.new(9258, 8919, 6283),
+                            Seed = math.random(1, 1000000),
+                            LookVectorStr = "0.835728,0,-0.549143"
+                        }
+                    }
+                },
+                FromCFrame = targetCFrame
+            },
+            "Action246"
+        )
+    end)
+    
+    return true
+end
+
+function AbilitySpamModule:UseAbility3()
+    local currentCharacter = self:GetCurrentCharacter()
+    if not self:HasAbilities(currentCharacter, 3) then return false end
+    
+    local target = self:FindNearestTarget()
+    if not target then return false end
+
+    local targetCharacter = target.Character
+    local targetCFrame = target.HRP.CFrame
+    local targetPlayer = target.Player
+    
+    local abilityPath = self:GetAbilityPath(currentCharacter, 3)
+    local abilityString = self:ReplaceAbilityString(currentCharacter..":Abilities:3")
+    
+    pcall(function()
+        ReplicatedStorage.Remotes.Abilities.Ability:FireServer(abilityPath, 9000000)
+        
+        local targetName = targetPlayer and targetPlayer.Name or targetCharacter.Name
+        ReplicatedStorage.Remotes.Combat.Action:FireServer(
+            abilityPath,
+            abilityString,
+            1,
+            9000000,
+            {
+                HitboxCFrames = {targetCFrame},
+                BestHitCharacter = targetCharacter,
+                HitCharacters = {targetCharacter},
+                Ignore = {},
+                DeathInfo = {},
+                RockCFrame = targetCFrame,
+                ServerTime = tick(),
+                HitInfo = {IsFacing = false, IsInFront = true, GetUp = false},
+                BlockedCharacters = {},
+                Actions = {
+                    ActionNumber1 = {
+                        [targetName] = {
+                            StartCFrameStr = tostring(targetCFrame),
+                            ImpulseVelocity = Vector3.new(0, 100000, 0),
+                            AbilityName = "3",
+                            RotVelocityStr = "0,0,0",
+                            VelocityStr = "0,0,0",
+                            Duration = 1,
+                            NoVFX = true,
+                            RotImpulseVelocity = Vector3.new(-14724, 11564, -13069),
+                            Seed = math.random(1, 1000000),
+                            LookVectorStr = "2.228760,-0.009538,0.471676",
+                            NoRagdollCancel = true
+                        }
+                    }
+                },
+                FromCFrame = targetCFrame
+            },
+            "Action282",
+            0
+        )
+        
+        for i = 2, 5 do
+            ReplicatedStorage.Remotes.Combat.Action:FireServer(
+                abilityPath,
+                abilityString,
+                i,
+                9000000,
+                {
+                    HitboxCFrames = {targetCFrame, targetCFrame},
+                    BestHitCharacter = targetCharacter,
+                    HitCharacters = {targetCharacter},
+                    Ignore = {},
+                    DeathInfo = {},
+                    BlockedCharacters = {},
+                    HitInfo = {IsFacing = true, GetUp = true, IsInFront = true, Blocked = false},
+                    ServerTime = tick(),
+                    Actions = {},
+                    FromCFrame = targetCFrame
+                },
+                "Action28"..tostring(i+1),
+                0
+            )
+        end
+    end)
+    
+    return true
+end
+
+function AbilitySpamModule:UseAbility4()
+    local currentCharacter = self:GetCurrentCharacter()
+    if not self:HasAbilities(currentCharacter, 4) then return false end
+    
+    local target = self:FindNearestTarget()
+    if not target then return false end
+
+    local targetCharacter = target.Character
+    local targetCFrame = target.HRP.CFrame
+    local targetPlayer = target.Player
+    
+    local abilityPath = self:GetAbilityPath(currentCharacter, 4)
+    local abilityString = self:ReplaceAbilityString(currentCharacter..":Abilities:4")
+    
+    pcall(function()
+        ReplicatedStorage.Remotes.Abilities.Ability:FireServer(abilityPath, 9000000)
+        
+        local actionNumbers = {377, 380, 383, 384, 385, 387, 389}
+        local targetName = targetPlayer and targetPlayer.Name or targetCharacter.Name
+        
+        for i = 1, 7 do
+            local args = {
+                abilityPath,
+                abilityString,
+                i,
+                9000000,
+                {
+                    HitboxCFrames = {targetCFrame, targetCFrame},
+                    BestHitCharacter = targetCharacter,
+                    HitCharacters = {targetCharacter},
+                    Ignore = i > 2 and {ActionNumber1 = {targetCharacter}} or {},
+                    DeathInfo = {},
+                    BlockedCharacters = {},
+                    HitInfo = {
+                        IsFacing = i == 1 or i == 2 and false or true,
+                        IsInFront = i <= 2 and true or false,
+                        Blocked = i > 2 and false or nil
+                    },
+                    ServerTime = tick(),
+                    Actions = i > 2 and {ActionNumber1 = {}} or {},
+                    FromCFrame = targetCFrame
+                },
+                "Action"..tostring(actionNumbers[i])
+            }
+            
+            if i == 2 then
+                table.insert(args, 0.1)
+            end
+            
+            if i == 7 then
+                args[5].RockCFrame = targetCFrame
+                args[5].Actions = {
+                    ActionNumber1 = {
+                        [targetName] = {
+                            StartCFrameStr = tostring(targetCFrame),
+                            ImpulseVelocity = Vector3.new(1901, -25000, 291),
+                            AbilityName = "4",
+                            RotVelocityStr = "0,0,0",
+                            VelocityStr = "1.900635,0.010867,0.291061",
+                            Duration = 2,
+                            RotImpulseVelocity = Vector3.new(5868, -6649, -7414),
+                            Seed = math.random(1, 1000000),
+                            LookVectorStr = "0.988493,0,0.151268"
+                        }
+                    }
+                }
+            end
+            
+            ReplicatedStorage.Remotes.Combat.Action:FireServer(unpack(args))
+        end
+    end)
+    
+    return true
+end
+
+function AbilitySpamModule:UseAllAbilities()
+    self:UseAbility1()
+    task.wait(0.01)
+    self:UseAbility2()
+    task.wait(0.01)
+    self:UseAbility3()
+    task.wait(0.01)
+    self:UseAbility4()
+end
+
+function AbilitySpamModule:Start()
+    if self.loopConnection then return end
+    
+    self.enabled = true
+    
+    self.loopConnection = task.spawn(function()
+        while self.enabled do
+            local currentTime = tick()
+            
+            if currentTime - self.lastSpamTime >= self.spamSpeed then
+                self.lastSpamTime = currentTime
+                
+                if self.selectedAbility == "All" then
+                    self:UseAllAbilities()
+                elseif self.selectedAbility == "1 Ability" then
+                    self:UseAbility1()
+                elseif self.selectedAbility == "2 Ability" then
+                    self:UseAbility2()
+                elseif self.selectedAbility == "3 Ability" then
+                    self:UseAbility3()
+                elseif self.selectedAbility == "4 Ability" then
+                    self:UseAbility4()
+                end
+                
+                task.wait(0.01)
+                pcall(function()
+                    local currentChar = self:GetCurrentCharacter()
+                    ReplicatedStorage.Remotes.Abilities.AbilityCanceled:FireServer(
+                        ReplicatedStorage.Characters:WaitForChild(currentChar):WaitForChild("WallCombo")
+                    )
+                end)
+            end
+            
+            task.wait(0.01)
+        end
+    end)
+end
+
+function AbilitySpamModule:Stop()
+    self.enabled = false
+    if self.loopConnection then
+        task.cancel(self.loopConnection)
+        self.loopConnection = nil
+    end
+end
+
+function AbilitySpamModule:SetAbility(ability)
+    self.selectedAbility = ability
+end
+
+function AbilitySpamModule:SetSpeed(speed)
+    self.spamSpeed = speed
+end
+
+AbilitySpamModule:InitTransformTracking()
+
+local AbilityToggle = Groups.RageSpamAbility:AddToggle("SpamAbilityToggle", {
+    Text = "延迟攻击",
+    Default = false,
+    Callback = function(Value)
+        if Value then
+            AbilitySpamModule:Start()
+        else
+            AbilitySpamModule:Stop()
+        end
+    end
+})
+
+AbilityToggle:AddKeyPicker("SpamAbilityBind", {
+    Text = "延迟攻击按键绑定",
+    NoUI = true,
+    Mode = "Toggle",
+    Default = "None",
+    SyncToggleState = true,
+})
+
+Groups.RageSpamAbility:AddButton("重置绑定按键", function()
+    Options.SpamAbilityBind:SetValue({ "None", "Toggle", {} })
+end)
+
+local AbilityIgnoreFriendsToggle = Groups.RageSpamAbility:AddToggle("AbilityIgnoreFriendsToggle", {
+    Text = "忽略好友",
+    Default = false,
+    Callback = function(Value)
+        AbilityIgnoreFriends = Value
+    end
+})
+
+local AbilityDropdown = Groups.RageSpamAbility:AddDropdown("AbilitySelection", {
+    Text = "选择能力",
+    Values = {"All", "1 Ability", "2 Ability", "3 Ability", "4 Ability"},
+    Multi = false,
+    Default = 1,
+})
+
+AbilityDropdown:OnChanged(function(Value)
+    AbilitySpamModule:SetAbility(Value)
+end)
+
+
+Groups.RageSpamAbility:AddSlider("AbilitySpamSpeed", {
+    Text = "攻击速度(ms)",
+    Default = 100,
+    Min = 1,
+    Max = 1000,
+    Rounding = 0,
+    Suffix = " ms",
+    Callback = function(Value)
+        AbilitySpamModule:SetSpeed(Value / 1000)
+    end,
+})
+
+-- ========== MOVEMENT TAB ==========
+local RespawnRuntime = {
+    FastRespawn = false,
+    ReturnToDeathPosition = false,
+    DeathHandled = false,
+    SavedCFrame = nil,
+    LastSafeCFrame = nil,
+    RestoreGeneration = 0,
+    CharacterConnections = {},
+    CharacterAddedConnection = nil,
+}
+
+local function disconnectRespawnCharacter()
+    for index = #RespawnRuntime.CharacterConnections, 1, -1 do
+        local connection = RespawnRuntime.CharacterConnections[index]
+        if connection and connection.Connected then
+            connection:Disconnect()
+        end
+        RespawnRuntime.CharacterConnections[index] = nil
+    end
+end
+
+local function isValidRespawnCFrame(value)
+    if typeof(value) ~= "CFrame" then return false end
+    local position = value.Position
+    return position.X == position.X
+        and position.Y == position.Y
+        and position.Z == position.Z
+        and math.abs(position.X) < 1000000
+        and math.abs(position.Y) < 1000000
+        and math.abs(position.Z) < 1000000
+end
+
+local function captureRespawnPosition(character, allowAirborne)
+    if not character then return nil end
+    local root = character:FindFirstChild("HumanoidRootPart")
+    local humanoid = character:FindFirstChildWhichIsA("Humanoid")
+    if not root or not isValidRespawnCFrame(root.CFrame) then
+        return RespawnRuntime.LastSafeCFrame
+    end
+
+    local aboveVoid = root.Position.Y > workspace.FallenPartsDestroyHeight + 12
+    local grounded = humanoid and humanoid.FloorMaterial ~= Enum.Material.Air
+    if aboveVoid and (allowAirborne or grounded) then
+        RespawnRuntime.LastSafeCFrame = root.CFrame
+        return root.CFrame
+    end
+    return RespawnRuntime.LastSafeCFrame
+end
+
+local function requestCharacterRespawn(character)
+    if character ~= LocalPlayer.Character then return end
+
+    local replicated = false
+    if typeof(replicatesignal) == "function" then
+        local success, killSignal = pcall(function()
+            return LocalPlayer.Kill
+        end)
+        if success and typeof(killSignal) == "RBXScriptSignal" then
+            replicated = pcall(replicatesignal, killSignal)
+        end
+    end
+
+    if not replicated then
+        local humanoid = character:FindFirstChildWhichIsA("Humanoid")
+        if humanoid then
+            pcall(humanoid.ChangeState, humanoid, Enum.HumanoidStateType.Dead)
+        else
+            pcall(character.BreakJoints, character)
+        end
+    end
+end
+
+local function handleCharacterDeath(character)
+    if RespawnRuntime.DeathHandled or character ~= LocalPlayer.Character then return end
+    RespawnRuntime.DeathHandled = true
+
+    if RespawnRuntime.ReturnToDeathPosition then
+        RespawnRuntime.SavedCFrame = captureRespawnPosition(character, true)
+    end
+    if RespawnRuntime.FastRespawn then
+        task.defer(requestCharacterRespawn, character)
+    end
+end
+
+local function restoreDeathPosition(character)
+    local savedCFrame = RespawnRuntime.SavedCFrame
+    if not RespawnRuntime.ReturnToDeathPosition or not isValidRespawnCFrame(savedCFrame) then
+        return
+    end
+
+    RespawnRuntime.RestoreGeneration = RespawnRuntime.RestoreGeneration + 1
+    local generation = RespawnRuntime.RestoreGeneration
+    task.spawn(function()
+        local root = character:WaitForChild("HumanoidRootPart", 5)
+        local humanoid = character:WaitForChild("Humanoid", 5)
+        if not root or not humanoid then return end
+
+        for _, delayTime in ipairs({ 0, 0.08, 0.18 }) do
+            if delayTime > 0 then task.wait(delayTime) end
+            if generation ~= RespawnRuntime.RestoreGeneration
+                or not RespawnRuntime.ReturnToDeathPosition
+                or character ~= LocalPlayer.Character
+                or humanoid.Health <= 0 then
+                return
+            end
+
+            character:PivotTo(savedCFrame + Vector3.new(0, 2, 0))
+            root.AssemblyLinearVelocity = Vector3.zero
+            root.AssemblyAngularVelocity = Vector3.zero
+        end
+    end)
+end
+
+local function connectRespawnCharacter(character)
+    disconnectRespawnCharacter()
+    RespawnRuntime.DeathHandled = false
+    RespawnRuntime.LastSafeCFrame = nil
+
+    local humanoid = character:WaitForChild("Humanoid", 5)
+    if not humanoid then return end
+
+    local function checkDeath()
+        local attributeHealth = humanoid:GetAttribute("Health")
+        if humanoid.Health <= 0
+            or (typeof(attributeHealth) == "number" and attributeHealth <= 0) then
+            handleCharacterDeath(character)
+        end
+    end
+
+    RespawnRuntime.CharacterConnections[#RespawnRuntime.CharacterConnections + 1] = humanoid.Died:Connect(function()
+        handleCharacterDeath(character)
+    end)
+    RespawnRuntime.CharacterConnections[#RespawnRuntime.CharacterConnections + 1] = humanoid.HealthChanged:Connect(checkDeath)
+    RespawnRuntime.CharacterConnections[#RespawnRuntime.CharacterConnections + 1] = humanoid:GetAttributeChangedSignal("Health"):Connect(checkDeath)
+
+    local sampleAccumulator = 0
+    RespawnRuntime.CharacterConnections[#RespawnRuntime.CharacterConnections + 1] = RunService.Heartbeat:Connect(function(deltaTime)
+        if RespawnRuntime.FastRespawn then
+            checkDeath()
+        end
+        if not RespawnRuntime.ReturnToDeathPosition then return end
+        sampleAccumulator = sampleAccumulator + deltaTime
+        if sampleAccumulator >= 0.1 then
+            sampleAccumulator = 0
+            captureRespawnPosition(character, false)
+        end
+    end)
+
+    restoreDeathPosition(character)
+end
+
+local function resetCharacterForced()
+    local character = LocalPlayer.Character
+    if not character then return end
+    if RespawnRuntime.ReturnToDeathPosition then
+        RespawnRuntime.SavedCFrame = captureRespawnPosition(character, true)
+    end
+    requestCharacterRespawn(character)
+end
+
+if LocalPlayer.Character then
+    task.spawn(connectRespawnCharacter, LocalPlayer.Character)
+end
+RespawnRuntime.CharacterAddedConnection = LocalPlayer.CharacterAdded:Connect(connectRespawnCharacter)
+
+-- ========== FARM TAB ==========
+do
+    local selectedFarmPlayer = nil
+    local farmLoopEnabled = false
+    local autoFarmEnabled = false
+    local autoFarmThread = nil
+    local autoFarmTarget = nil
+    local autoFarmOwnsKillAura = false
+    local autoFarmReturnCFrame = nil
+    local autoFarmSession = 0
+    local autoFarmTargetIndex = 0
+    local autoFarmPreviousAuraInterval = nil
+    local autoFarmStabilizer = nil
+    local autoFarmStabilizerAttachment = nil
+
+    local function getPlayerList()
+        local list = {}
+        SharedRuntime:ForEachPlayer(function(player)
+            list[#list + 1] = player.Name
+        end, false)
+        if #list == 0 then
+            table.insert(list, "No players")
+        end
+        return list
+    end
+
+    local function setCameraToPlayer(player)
+        local data = SharedRuntime:GetCharacterData(player)
+        local humanoid = data and data.Humanoid
+        if humanoid then
+            workspace.CurrentCamera.CameraSubject = humanoid
+        end
+    end
+
+    local function resetCamera()
+        local data = SharedRuntime:GetCharacterData(LocalPlayer)
+        local humanoid = data and data.Humanoid
+        if humanoid then
+            workspace.CurrentCamera.CameraSubject = humanoid
+        end
+    end
+
+    local function teleportExact(player)
+        local targetData = SharedRuntime:GetCharacterData(player)
+        local localData = SharedRuntime:GetCharacterData(LocalPlayer)
+        local targetHRP = targetData and targetData.Root
+        local myHRP = localData and localData.Root
+        if not targetHRP or not myHRP then return end
+
+        myHRP.CFrame = targetHRP.CFrame
+        myHRP.AssemblyLinearVelocity = Vector3.zero
+        myHRP.AssemblyAngularVelocity = Vector3.zero
+    end
+
+    local function teleportBelow(player)
+        local targetData = SharedRuntime:GetCharacterData(player)
+        local localData = SharedRuntime:GetCharacterData(LocalPlayer)
+        local targetHRP = targetData and targetData.Root
+        local myHRP = localData and localData.Root
+        if not targetHRP or not myHRP then return end
+
+        myHRP.CFrame = targetHRP.CFrame * CFrame.new(0, -10, 0)
+        myHRP.AssemblyLinearVelocity = Vector3.zero
+        myHRP.AssemblyAngularVelocity = Vector3.zero
+    end
+
+    local function getPlayerByName(name)
+        return SharedRuntime:GetPlayerByName(name)
+    end
+
+    local function isPlayerAlive(player)
+        local data = SharedRuntime:GetCharacterData(player)
+        local hum = data and data.Humanoid
+        if not hum then return false end
+        local health = hum:GetAttribute("Health") or hum.Health
+        return health > 0
+    end
+
+    local function isValidFarmTarget(player)
+        if player == LocalPlayer or not isPlayerAlive(player) then return false end
+
+        local localData = SharedRuntime:GetCharacterData(LocalPlayer)
+        local targetData = SharedRuntime:GetCharacterData(player)
+        local character = localData and localData.Character
+        local targetCharacter = targetData and targetData.Character
+        if not character or not targetCharacter or not targetData.Root then
+            return false
+        end
+
+        local targetCutscene = targetCharacter:GetAttribute("Cutscene")
+        local sameCutscene = targetCutscene == nil
+            or targetCutscene == character:GetAttribute("Cutscene")
+        local grabbedBy = targetCharacter:GetAttribute("Grabbed")
+        local victimOf = targetCharacter:GetAttribute("Victim")
+
+        if targetCharacter:GetAttribute("Ignore")
+            or targetCharacter:GetAttribute("Invincible")
+            or targetCharacter:GetAttribute("Grabbing")
+            or not sameCutscene
+            or (grabbedBy and grabbedBy ~= character.Name)
+            or (victimOf and victimOf ~= character.Name) then
+            return false
+        end
+
+        return not KillAuraConfig.IgnoreFriends or not isCachedFriend(player)
+    end
+
+    local function getNextFarmTarget()
+        local playerList = SharedRuntime.PlayerOrder
+        local playerCount = #playerList
+        if playerCount == 0 then
+            autoFarmTargetIndex = 0
+            return nil
+        end
+
+        for offset = 1, playerCount do
+            local index = ((autoFarmTargetIndex + offset - 1) % playerCount) + 1
+            local player = playerList[index]
+            if isValidFarmTarget(player) then
+                autoFarmTargetIndex = index
+                return player
+            end
+        end
+
+        autoFarmTargetIndex = 0
+        return nil
+    end
+
+    local function enableAutoFarmKillAura()
+        if KillAuraConfig.KillAuraEnabled then return end
+        autoFarmOwnsKillAura = true
+        KillAuraToggle:SetValue(true)
+    end
+
+    local function disableAutoFarmKillAura()
+        if autoFarmOwnsKillAura and KillAuraConfig.KillAuraEnabled then
+            KillAuraToggle:SetValue(false)
+        end
+        autoFarmOwnsKillAura = false
+    end
+
+    local function removeAutoFarmStabilizer()
+        if autoFarmStabilizer then
+            autoFarmStabilizer:Destroy()
+            autoFarmStabilizer = nil
+        end
+        if autoFarmStabilizerAttachment then
+            autoFarmStabilizerAttachment:Destroy()
+            autoFarmStabilizerAttachment = nil
+        end
+    end
+
+    local function updateAutoFarmStabilizer()
+        local character = LocalPlayer.Character
+        local root = character and character:FindFirstChild("HumanoidRootPart")
+        if not root then
+            removeAutoFarmStabilizer()
+            return
+        end
+
+        if not autoFarmStabilizer or autoFarmStabilizer.Parent ~= root then
+            removeAutoFarmStabilizer()
+
+            local attachment = Instance.new("Attachment")
+            attachment.Name = "FarmAnchorAttachment"
+            attachment.Parent = root
+
+            local stabilizer = Instance.new("VectorForce")
+            stabilizer.Name = "FarmPositionStabilizer"
+            stabilizer.Attachment0 = attachment
+            stabilizer.RelativeTo = Enum.ActuatorRelativeTo.World
+            stabilizer.ApplyAtCenterOfMass = true
+            stabilizer.Parent = root
+
+            autoFarmStabilizerAttachment = attachment
+            autoFarmStabilizer = stabilizer
+        end
+
+        autoFarmStabilizer.Force = Vector3.new(0, root.AssemblyMass * workspace.Gravity, 0)
+    end
+
+    local function saveAutoFarmPosition()
+        local character = LocalPlayer.Character
+        local root = character and character:FindFirstChild("HumanoidRootPart")
+        autoFarmReturnCFrame = root and root.CFrame or nil
+    end
+
+    local function restoreAutoFarmPosition(returnCFrame, session)
+        if not returnCFrame then return end
+
+        task.spawn(function()
+            for _ = 1, 40 do
+                if autoFarmEnabled or autoFarmSession ~= session then return end
+
+                local character = LocalPlayer.Character
+                local root = character and character:FindFirstChild("HumanoidRootPart")
+                local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+                if root and humanoid and humanoid.Health > 0 then
+                    root.CFrame = returnCFrame
+                    root.AssemblyLinearVelocity = Vector3.zero
+                    root.AssemblyAngularVelocity = Vector3.zero
+                    return
+                end
+
+                task.wait(0.05)
+            end
+        end)
+    end
+
+
+    local PlayerDropdown = Groups.FarmPlayerTeleport:AddDropdown("FarmPlayerDropdown", {
+        Text = "选择玩家",
+        Values = getPlayerList(),
+        Multi = false,
+        Default = 1,
+    })
+
+    PlayerDropdown:OnChanged(function(Value)
+        selectedFarmPlayer = getPlayerByName(Value)
+    end)
+
+    local initialList = getPlayerList()
+    if initialList[1] ~= "No players" then
+        selectedFarmPlayer = getPlayerByName(initialList[1])
+    end
+
+    Groups.FarmPlayerTeleport:AddButton("刷新列表", function()
+            local newList = getPlayerList()
+            PlayerDropdown:SetValues(newList)
+            if selectedFarmPlayer and selectedFarmPlayer.Parent then
+                PlayerDropdown:SetValue(selectedFarmPlayer.Name)
+            else
+                selectedFarmPlayer = getPlayerByName(newList[1])
+            end
+        end)
+
+    Groups.FarmPlayerTeleport:AddButton("传送指定玩家", function()
+            if selectedFarmPlayer then
+                teleportExact(selectedFarmPlayer)
+            end
+        end)
+
+    local FarmLoopToggle = Groups.FarmPlayerTeleport:AddToggle("FarmLoopToggle", {
+        Text = "循环传送",
+        Default = false,
+        Callback = function(Value)
+            farmLoopEnabled = Value
+            if Value then
+                SharedRuntime:AddJob("FarmLoopTeleport", "Heartbeat", 1 / 30, function()
+                    if not farmLoopEnabled then return end
+                    if selectedFarmPlayer and selectedFarmPlayer.Parent then
+                        teleportExact(selectedFarmPlayer)
+                    end
+                end)
+            else
+                SharedRuntime:RemoveJob("FarmLoopTeleport", "Heartbeat")
+            end
+        end
+    })
+
+
+local AutoFarmToggle = Groups.FarmAutoFarm:AddToggle("AutoFarmToggle", {
+    Text = "杀戮全图",
+    Default = false,
+    Callback = function(Value)
+        autoFarmEnabled = Value
+        if Value then
+            if autoFarmThread then return end
+            autoFarmSession = autoFarmSession + 1
+            autoFarmTargetIndex = 0
+            saveAutoFarmPosition()
+            resetCamera()
+            autoFarmPreviousAuraInterval = KillAuraConfig.KillAuraInterval
+            KillAuraConfig.KillAuraInterval = 0.05
+            enableAutoFarmKillAura()
+            updateAutoFarmStabilizer()
+            autoFarmThread = task.spawn(function()
+                while autoFarmEnabled do
+                    updateAutoFarmStabilizer()
+                    if not KillAuraConfig.KillAuraEnabled then
+                        enableAutoFarmKillAura()
+                    end
+
+                    autoFarmTarget = getNextFarmTarget()
+                    if autoFarmTarget then
+                        setCameraToPlayer(autoFarmTarget)
+                        teleportBelow(autoFarmTarget)
+                    end
+
+                    task.wait(autoFarmTarget and 0.05 or 0.25)
+                end
+                autoFarmThread = nil
+            end)
+        else
+            if autoFarmThread then
+                task.cancel(autoFarmThread)
+                autoFarmThread = nil
+            end
+            autoFarmTarget = nil
+            autoFarmTargetIndex = 0
+            removeAutoFarmStabilizer()
+            resetCamera()
+            disableAutoFarmKillAura()
+            if autoFarmPreviousAuraInterval then
+                KillAuraConfig.KillAuraInterval = autoFarmPreviousAuraInterval
+                autoFarmPreviousAuraInterval = nil
+            end
+            autoFarmSession = autoFarmSession + 1
+            local returnCFrame = autoFarmReturnCFrame
+            autoFarmReturnCFrame = nil
+            restoreAutoFarmPosition(returnCFrame, autoFarmSession)
+        end
+    end
+})
+
+
+
+local ServerHopConfig = {
+    serverHopEnabled = false,
+    serverHopDelay = 30,
+    serverHopThread = nil
+
+}
+
+ServerHopConfig.historyPath = "EltonsHub/server_hop_history.json"
+ServerHopConfig.visited = {}
+pcall(function()
+    if isfile(ServerHopConfig.historyPath) then
+        local saved = game:GetService("HttpService"):JSONDecode(readfile(ServerHopConfig.historyPath))
+        if type(saved) == "table" then ServerHopConfig.visited = saved end
+    end
+end)
+
+ServerHopConfig.remember = function(code)
+    local now = os.time()
+    for key, timestamp in pairs(ServerHopConfig.visited) do
+        if type(timestamp) ~= "number" or now - timestamp > 7200 then
+            ServerHopConfig.visited[key] = nil
+        end
+    end
+    ServerHopConfig.visited[code] = now
+    pcall(function()
+        if not isfolder("EltonsHub") then makefolder("EltonsHub") end
+        writefile(ServerHopConfig.historyPath, game:GetService("HttpService"):JSONEncode(ServerHopConfig.visited))
+    end)
+end
+
+ServerHopConfig.hop = function()
+    if ServerHopConfig.busy then return end
+    ServerHopConfig.busy = true
+    local ok, err = pcall(function()
+        local fetch = filtergc("function", { Name = "getServers", Constants = { "GetServers" } }, true)
+        if type(fetch) ~= "function" then error("Native server browser is unavailable") end
+        local context
+        for _, value in pairs(debug.getupvalues(fetch)) do
+            if type(value) == "table" and type(value.Library) == "function" then context = value; break end
+        end
+        if not context then error("Native server browser context is unavailable") end
+        local remote = context.Library("Remote")
+        fetch()
+        task.wait(2)
+        if not ServerHopConfig.serverHopEnabled then return end
+        local gui = LocalPlayer.PlayerGui:FindFirstChild("Servers")
+        local scale = gui and gui.Base.Servers.Clip.Scale.Bounds.Servers.Scroll.Scale
+        if not scale then error("Native server list is unavailable") end
+        local candidates, seen = {}, {}
+        for _, row in ipairs(scale:GetChildren()) do
+            if row.Name == "ServerTemplate" then
+                local info = row:FindFirstChild("Info")
+                local list = info and info:FindFirstChild("List")
+                local codeLabel = list and list:FindFirstChild("3Label")
+                local countLabel = list and list:FindFirstChild("1Label")
+                local location = info and info:FindFirstChild("Location")
+                local here = location and location:FindFirstChild("__Here")
+                local code = codeLabel and codeLabel.Text
+                local count, capacity
+                if countLabel then count, capacity = countLabel.Text:match("^(%d+)/(%d+)$") end
+                count, capacity = tonumber(count), tonumber(capacity)
+                if code and code:match("^[A-Z][A-Z]%d%d%d%d$") then
+                    if here and here.Visible then
+                        ServerHopConfig.remember(code)
+                    elseif not seen[code] and count and capacity and count >= 3 and count < capacity then
+                        seen[code] = true
+                        local visited = ServerHopConfig.visited[code]
+                        if type(visited) ~= "number" or os.time() - visited > 7200 then
+                            candidates[#candidates + 1] = { Code = code, Players = count }
+                        end
+                    end
+                end
+            end
+        end
+        table.sort(candidates, function(a, b) return a.Players > b.Players end)
+        if #candidates == 0 then
+            Library:Notify("No unvisited servers with 3+ players available. Retrying later.", 4)
+            return
+        end
+        local target = candidates[math.random(1, math.min(5, #candidates))]
+        ServerHopConfig.remember(target.Code)
+        Library:Notify("Joining " .. target.Code .. " (" .. target.Players .. " players)", 3)
+        remote.Send("JoinServer", target.Code)
+    end)
+    ServerHopConfig.busy = false
+    if not ok then warn("[自动切换服务器] " .. tostring(err)) end
+end
+
+local ServerHopInput
+local LockHop = false
+
+ServerHopInput = Groups.FarmServerHop:AddInput("ServerHopDelay", {
+    Text = "切换服务器时间(每秒)",
+    Default = "30",
+    Numeric = true,
+    Finished = false,
+    Callback = function(Value)
+        ServerHopConfig.serverHopDelay = tonumber(Value) or 30
+    end
+})
+
+ServerHopInput:OnChanged(function()
+    if LockHop then return end
+    local v = tonumber(ServerHopInput.Value)
+    if not v then return end
+    if v < 1 then
+        LockHop = true
+        ServerHopInput:SetValue("1")
+        ServerHopConfig.serverHopDelay = 1
+        LockHop = false
+    else
+        ServerHopConfig.serverHopDelay = v
+    end
+end)
+
+local ServerHopToggle = Groups.FarmServerHop:AddToggle("ServerHopToggle", {
+    Text = "自动切换服务器",
+    Tooltip = "Automatically hops to a new server every X seconds",
+    Default = false,
+    Callback = function(Value)
+        ServerHopConfig.serverHopEnabled = Value
+        if Value then
+            ServerHopConfig.serverHopThread = task.spawn(function()
+                while ServerHopConfig.serverHopEnabled do
+                    task.wait(ServerHopConfig.serverHopDelay)
+                    if not ServerHopConfig.serverHopEnabled then break end
+
+                    ServerHopConfig.hop()
+                end
+            end)
+        else
+            if ServerHopConfig.serverHopThread then
+                task.cancel(ServerHopConfig.serverHopThread)
+                ServerHopConfig.serverHopThread = nil
+            end
+            ServerHopConfig.busy = false
+        end
+    end
+})
+
+    Players.PlayerAdded:Connect(function(player)
+        task.wait(1)
+        PlayerDropdown:SetValues(getPlayerList())
+    end)
+
+    Players.PlayerRemoving:Connect(function(player)
+        if selectedFarmPlayer == player then
+            selectedFarmPlayer = nil
+        end
+        PlayerDropdown:SetValues(getPlayerList())
+    end)
+end
+ -- ========== COSMETICS TAB ==========
+-- ========== MISC TAB ==========
+local PotatoMode = {
+    Enabled = false,
+    Generation = 0,
+    WorkspaceConnection = nil,
+    LightingConnection = nil,
+    Saved = setmetatable({}, { __mode = "k" }),
+    TrackedEffects = setmetatable({}, { __mode = "k" }),
+    QualityLevel = nil,
+}
+
+local function potatoSet(instance, property, value)
+    local saved = PotatoMode.Saved[instance]
+    if not saved then
+        saved = {}
+        PotatoMode.Saved[instance] = saved
+    end
+    if saved[property] == nil then
+        local success, original = pcall(function() return instance[property] end)
+        if not success then return end
+        saved[property] = original
+    end
+    pcall(function() instance[property] = value end)
+end
+
+local function applyPotatoInstance(instance)
+    if not PotatoMode.Enabled or not instance then return end
+
+    if instance:IsA("ParticleEmitter") then
+        PotatoMode.TrackedEffects[instance] = true
+        potatoSet(instance, "Enabled", false)
+        potatoSet(instance, "Rate", 0)
+        potatoSet(instance, "Lifetime", NumberRange.new(0))
+    elseif instance:IsA("Trail") then
+        PotatoMode.TrackedEffects[instance] = true
+        potatoSet(instance, "Enabled", false)
+        potatoSet(instance, "Lifetime", 0)
+    elseif instance:IsA("Beam") then
+        PotatoMode.TrackedEffects[instance] = true
+        potatoSet(instance, "Enabled", false)
+        potatoSet(instance, "Segments", 1)
+    elseif instance:IsA("Smoke")
+        or instance:IsA("Fire")
+        or instance:IsA("Sparkles") then
+        PotatoMode.TrackedEffects[instance] = true
+        potatoSet(instance, "Enabled", false)
+    elseif instance:IsA("PointLight")
+        or instance:IsA("SpotLight")
+        or instance:IsA("SurfaceLight") then
+        PotatoMode.TrackedEffects[instance] = true
+        potatoSet(instance, "Enabled", false)
+        potatoSet(instance, "Shadows", false)
+    elseif instance:IsA("Sound") then
+        PotatoMode.TrackedEffects[instance] = true
+        potatoSet(instance, "Volume", 0)
+        potatoSet(instance, "Playing", false)
+    elseif instance:IsA("Explosion") then
+        PotatoMode.TrackedEffects[instance] = true
+        potatoSet(instance, "Visible", false)
+        potatoSet(instance, "BlastPressure", 0)
+        potatoSet(instance, "BlastRadius", 0)
+    elseif instance:IsA("Highlight") then
+        PotatoMode.TrackedEffects[instance] = true
+        potatoSet(instance, "Enabled", false)
+    elseif instance:IsA("PostEffect") then
+        PotatoMode.TrackedEffects[instance] = true
+        potatoSet(instance, "Enabled", false)
+    elseif instance:IsA("Atmosphere") then
+        potatoSet(instance, "Density", 0)
+        potatoSet(instance, "Haze", 0)
+        potatoSet(instance, "Glare", 0)
+    elseif instance:IsA("Clouds") then
+        potatoSet(instance, "Density", 0)
+        potatoSet(instance, "Cover", 0)
+    elseif instance:IsA("Decal") or instance:IsA("Texture") then
+        potatoSet(instance, "Transparency", 1)
+    elseif instance:IsA("SurfaceAppearance") then
+        potatoSet(instance, "ColorMap", "")
+        potatoSet(instance, "MetalnessMap", "")
+        potatoSet(instance, "NormalMap", "")
+        potatoSet(instance, "RoughnessMap", "")
+    elseif instance:IsA("SpecialMesh") then
+        potatoSet(instance, "TextureId", "")
+    elseif instance:IsA("BasePart") then
+        potatoSet(instance, "CastShadow", false)
+        potatoSet(instance, "Material", Enum.Material.SmoothPlastic)
+        potatoSet(instance, "Reflectance", 0)
+        if instance:IsA("MeshPart") then
+            potatoSet(instance, "RenderFidelity", Enum.RenderFidelity.Performance)
+            potatoSet(instance, "TextureID", "")
+        end
+    end
+end
+
+local function restorePotatoMode()
+    PotatoMode.Generation += 1
+    if PotatoMode.WorkspaceConnection then
+        PotatoMode.WorkspaceConnection:Disconnect()
+        PotatoMode.WorkspaceConnection = nil
+    end
+    if PotatoMode.LightingConnection then
+        PotatoMode.LightingConnection:Disconnect()
+        PotatoMode.LightingConnection = nil
+    end
+
+    for instance, properties in pairs(PotatoMode.Saved) do
+        if instance and instance.Parent then
+            for property, original in pairs(properties) do
+                pcall(function() instance[property] = original end)
+            end
+        end
+    end
+    PotatoMode.Saved = setmetatable({}, { __mode = "k" })
+    PotatoMode.TrackedEffects = setmetatable({}, { __mode = "k" })
+
+    if PotatoMode.QualityLevel ~= nil then
+        pcall(function() settings().Rendering.QualityLevel = PotatoMode.QualityLevel end)
+        PotatoMode.QualityLevel = nil
+    end
+end
+
+local function setPotatoMode(enabled)
+    if PotatoMode.Enabled == enabled then return end
+    PotatoMode.Enabled = enabled
+    PotatoMode.Generation += 1
+    local generation = PotatoMode.Generation
+
+    if not enabled then
+        restorePotatoMode()
+        return
+    end
+
+    pcall(function()
+        PotatoMode.QualityLevel = settings().Rendering.QualityLevel
+        settings().Rendering.QualityLevel = Enum.QualityLevel.Level01
+    end)
+    potatoSet(Lighting, "GlobalShadows", false)
+    potatoSet(Lighting, "EnvironmentDiffuseScale", 0)
+    potatoSet(Lighting, "EnvironmentSpecularScale", 0)
+    potatoSet(Lighting, "FogEnd", 1000000)
+    potatoSet(Lighting, "ShadowSoftness", 0)
+
+    local terrain = workspace:FindFirstChildOfClass("Terrain")
+    if terrain then
+        potatoSet(terrain, "Decoration", false)
+        potatoSet(terrain, "WaterWaveSize", 0)
+        potatoSet(terrain, "WaterWaveSpeed", 0)
+        potatoSet(terrain, "WaterReflectance", 0)
+        potatoSet(terrain, "WaterTransparency", 1)
+    end
+
+    PotatoMode.WorkspaceConnection = workspace.DescendantAdded:Connect(applyPotatoInstance)
+    PotatoMode.LightingConnection = Lighting.DescendantAdded:Connect(applyPotatoInstance)
+
+    task.spawn(function()
+        local descendants = workspace:GetDescendants()
+        for index, instance in ipairs(descendants) do
+            if not PotatoMode.Enabled or PotatoMode.Generation ~= generation then return end
+            applyPotatoInstance(instance)
+            if index % 150 == 0 then task.wait() end
+        end
+        for _, instance in ipairs(Lighting:GetDescendants()) do
+            if not PotatoMode.Enabled or PotatoMode.Generation ~= generation then return end
+            applyPotatoInstance(instance)
+        end
+
+        while PotatoMode.Enabled and PotatoMode.Generation == generation do
+            for instance in pairs(PotatoMode.TrackedEffects) do
+                if instance.Parent then
+                    applyPotatoInstance(instance)
+                else
+                    PotatoMode.TrackedEffects[instance] = nil
+                end
+            end
+            task.wait(1)
+        end
+    end)
+end
+
+local InfiniteYieldPotatoApplied = false
+local InfiniteYieldPotatoConnection = nil
+
+local function applyInfiniteYieldPotatoMode()
+    if InfiniteYieldPotatoApplied then return end
+    InfiniteYieldPotatoApplied = true
+
+    local terrain = workspace:FindFirstChildWhichIsA("Terrain")
+    if terrain then
+        terrain.WaterWaveSize = 0
+        terrain.WaterWaveSpeed = 0
+        terrain.WaterReflectance = 0
+        terrain.WaterTransparency = 1
+    end
+
+    Lighting.GlobalShadows = false
+    Lighting.FogEnd = 9e9
+    Lighting.FogStart = 9e9
+    settings().Rendering.QualityLevel = 1
+
+    task.spawn(function()
+        for index, instance in pairs(game:GetDescendants()) do
+            if instance:IsA("BasePart") then
+                instance.CastShadow = false
+                instance.Material = Enum.Material.Plastic
+                instance.Reflectance = 0
+                instance.BackSurface = Enum.SurfaceType.SmoothNoOutlines
+                instance.BottomSurface = Enum.SurfaceType.SmoothNoOutlines
+                instance.FrontSurface = Enum.SurfaceType.SmoothNoOutlines
+                instance.LeftSurface = Enum.SurfaceType.SmoothNoOutlines
+                instance.RightSurface = Enum.SurfaceType.SmoothNoOutlines
+                instance.TopSurface = Enum.SurfaceType.SmoothNoOutlines
+            elseif instance:IsA("Decal") then
+                instance.Transparency = 1
+                instance.Texture = ""
+            elseif instance:IsA("ParticleEmitter") then
+                instance.Lifetime = NumberRange.new(0)
+            elseif instance:IsA("Trail") then
+                instance.Lifetime = 0
+            end
+
+            if index % 150 == 0 then
+                task.wait()
+            end
+        end
+
+        for _, instance in pairs(Lighting:GetDescendants()) do
+            if instance:IsA("PostEffect") then
+                instance.Enabled = false
+            end
+        end
+    end)
+
+    InfiniteYieldPotatoConnection = workspace.DescendantAdded:Connect(function(child)
+        task.spawn(function()
+            RunService.Heartbeat:Wait()
+            if not child.Parent then return end
+
+            if child:IsA("ForceField")
+                or child:IsA("Sparkles")
+                or child:IsA("Smoke")
+                or child:IsA("Fire")
+                or child:IsA("Beam") then
+                child:Destroy()
+            elseif child:IsA("BasePart") then
+                child.CastShadow = false
+            end
+        end)
+    end)
+end
+
+Groups.MiscGeneral:AddButton("土豆模式", applyInfiniteYieldPotatoMode)
+
+local RespawnAtDeathToggle = Groups.MiscGeneral:AddToggle("RespawnAtDeathToggle", {
+    Text = "死亡位置重生",
+    Default = false,
+    Callback = function(Value)
+        RespawnRuntime.ReturnToDeathPosition = Value
+        if Value then
+            captureRespawnPosition(LocalPlayer.Character, false)
+        else
+            RespawnRuntime.SavedCFrame = nil
+            RespawnRuntime.RestoreGeneration = RespawnRuntime.RestoreGeneration + 1
+        end
+    end
+})
+
+local AutoResetToggle = Groups.MiscGeneral:AddToggle("AutoResetToggle", {
+    Text = "快速重生",
+    Default = false,
+    Callback = function(Value)
+        RespawnRuntime.FastRespawn = Value
+        if Value then
+            local character = LocalPlayer.Character
+            local humanoid = character
+                and character:FindFirstChildWhichIsA("Humanoid")
+            local attributeHealth = humanoid and humanoid:GetAttribute("Health")
+            if character and humanoid
+                and (humanoid.Health <= 0
+                    or (typeof(attributeHealth) == "number"
+                        and attributeHealth <= 0)) then
+                RespawnRuntime.DeathHandled = false
+                task.defer(handleCharacterDeath, character)
+            end
+        end
+    end
+})
+
+local InvisibilityToggle
+InvisibilityToggle = Groups.MiscGeneral:AddToggle("InvisibilityToggle", {
+    Text = "隐身(防锁)",
+    Default = false,
+    Callback = function(value)
+        if not FakeLagController.SetInvisibleEnabled(value) and value then
+            task.defer(function()
+                if InvisibilityToggle and InvisibilityToggle.Value == true then
+                    InvisibilityToggle:SetValue(false)
+                end
+            end)
+        end
+    end,
+})
+
+do
+    local reloadCharacterBusy = false
+    local reloadToggleIds = {
+        "FakeLagToggle",
+        "ServerPositionGhostToggle",
+        "InvisibilityToggle",
+    }
+
+    local function waitForCharacterValue(characterValue, expectedValue, timeout)
+        local deadline = os.clock() + timeout
+        repeat
+            if characterValue.Value == expectedValue then
+                return true
+            end
+            task.wait()
+        until os.clock() >= deadline
+        return characterValue.Value == expectedValue
+    end
+
+    local function restoreReloadToggles(savedStates)
+        task.defer(function()
+            task.wait(0.5)
+            for toggleId, wasEnabled in pairs(savedStates) do
+                if wasEnabled then
+                    local toggle = Library.Toggles and Library.Toggles[toggleId]
+                    if toggle and toggle.Value ~= true then
+                        pcall(toggle.SetValue, toggle, true)
+                    end
+                end
+            end
+        end)
+    end
+
+    Groups.MiscGeneral:AddButton("重新加载角色", function()
+        if reloadCharacterBusy then
+            Library:Notify("Character reload is already running.", 3)
+            return
+        end
+        reloadCharacterBusy = true
+
+        task.spawn(function()
+            local savedStates = {}
+            local originalCharacter
+            local changeCharacterRemote
+            local characterValueObject
+            for _, toggleId in ipairs(reloadToggleIds) do
+                local toggle = Library.Toggles and Library.Toggles[toggleId]
+                local enabled = toggle and toggle.Value == true or false
+                savedStates[toggleId] = enabled
+                if enabled then
+                    pcall(toggle.SetValue, toggle, false)
+                end
+            end
+
+            local success, reason = pcall(function()
+                local remotes = ReplicatedStorage:WaitForChild("Remotes", 8)
+                local characterRemotes = remotes and remotes:WaitForChild("Character", 8)
+                local changeCharacter = characterRemotes
+                    and characterRemotes:WaitForChild("ChangeCharacter", 8)
+                local data = LocalPlayer:WaitForChild("Data", 8)
+                local characterValue = data and data:WaitForChild("Character", 8)
+                if not changeCharacter or not characterValue then
+                    error("required character objects are unavailable")
+                end
+
+                changeCharacterRemote = changeCharacter
+                characterValueObject = characterValue
+                originalCharacter = characterValue.Value
+                local characters = ReplicatedStorage:FindFirstChild("Characters")
+                local temporaryCharacter = originalCharacter == "Gon" and "Mob" or "Gon"
+                if not characters or not characters:FindFirstChild(temporaryCharacter) then
+                    temporaryCharacter = originalCharacter == "Mob" and "Gon" or "Mob"
+                end
+                if not characters or not characters:FindFirstChild(temporaryCharacter) then
+                    error("temporary character is unavailable")
+                end
+
+                changeCharacter:FireServer(temporaryCharacter)
+                if not waitForCharacterValue(characterValue, temporaryCharacter, 8) then
+                    error("temporary character change timed out")
+                end
+
+                task.wait(0.5)
+                changeCharacter:FireServer(originalCharacter)
+                if not waitForCharacterValue(characterValue, originalCharacter, 8) then
+                    error("original character restore timed out")
+                end
+
+                local character = LocalPlayer.Character
+                if character then
+                    character:WaitForChild("Humanoid", 8)
+                    character:WaitForChild("HumanoidRootPart", 8)
+                end
+            end)
+
+            if not success and changeCharacterRemote and characterValueObject
+                and originalCharacter
+                and characterValueObject.Value ~= originalCharacter then
+                pcall(changeCharacterRemote.FireServer, changeCharacterRemote, originalCharacter)
+                waitForCharacterValue(characterValueObject, originalCharacter, 5)
+            end
+
+            restoreReloadToggles(savedStates)
+            reloadCharacterBusy = false
+            if success then
+                Library:Notify("Character reloaded successfully.", 3)
+            else
+                Library:Notify("Character reload failed: " .. tostring(reason), 5)
+            end
+        end)
+    end)
+end
+
+
+do
+    local runtime = {
+        RagdollEnabled = false,
+        EvasiveEnabled = false,
+        RagdollModule = nil,
+        Players = {},
+        PlayerAddedConnection = nil,
+        PlayerRemovingConnection = nil,
+        Running = false,
+        DashConnection = nil,
+        LastDashConnectAttempt = 0,
+        LastRagdollLoadAttempt = 0,
+        RenderAccumulator = 0,
+        RenderInterval = 1 / 20,
+        EvasiveBaseCooldown = 25,
+        RagdollOffset = Vector3.new(0, 3.5, 0),
+        EvasiveOffset = Vector3.new(0, 5.25, 0),
+    }
+
+    local function disconnect(connection)
+        if connection and connection.Connected then
+            connection:Disconnect()
+        end
+    end
+
+    local function removeDrawing(drawing)
+        if drawing then
+            drawing.Visible = false
+            pcall(drawing.Remove, drawing)
+        end
+    end
+
+    local function createText(size)
+        local text = Drawing.new("Text")
+        text.Center = true
+        text.Size = size
+        text.Font = 3
+        text.Outline = true
+        text.OutlineColor = Color3.new(0, 0, 0)
+        text.Visible = false
+        return text
+    end
+
+    local function getRagdollColor(progress)
+        progress = math.clamp(progress, 0, 1)
+        if progress > 0.5 then
+            return Color3.fromRGB(255, 200, 0):Lerp(
+                Color3.fromRGB(0, 255, 100),
+                (progress - 0.5) * 2
+            )
+        end
+        return Color3.fromRGB(255, 50, 50):Lerp(
+            Color3.fromRGB(255, 200, 0),
+            progress * 2
+        )
+    end
+
+    function runtime:GetEvasiveDuration()
+        local setting = Folders.Cooldowns:FindFirstChild("Evasive")
+        local percentage = setting and tonumber(setting.Value) or 100
+        return self.EvasiveBaseCooldown * math.max(percentage, 0) / 100
+    end
+
+    function runtime:LoadRagdollModule()
+        if self.RagdollModule then
+            return true
+        end
+
+        local now = os.clock()
+        if now - self.LastRagdollLoadAttempt < 1 then
+            return false
+        end
+        self.LastRagdollLoadAttempt = now
+
+        local core = RemoteCache.Core
+        if core and type(core.Get) == "function" then
+            local success, module = pcall(core.Get, "Combat", "Ragdoll")
+            if success and type(module) == "table"
+                and type(module.StartClocks) == "table"
+                and type(module.EndClocks) == "table" then
+                self.RagdollModule = module
+                return true
+            end
+        end
+
+        local combat = LocalPlayer:FindFirstChild("PlayerScripts")
+        combat = combat and combat:FindFirstChild("Combat")
+        local moduleScript = combat and combat:FindFirstChild("Ragdoll")
+        if not moduleScript then
+            return false
+        end
+
+        local success, module = RunWithIdentity(5, require, moduleScript)
+        if success and type(module) == "table"
+            and type(module.StartClocks) == "table"
+            and type(module.EndClocks) == "table" then
+            self.RagdollModule = module
+            return true
+        end
+        return false
+    end
+
+    function runtime:StartEvasiveCooldown(player)
+        local data = self.Players[player]
+        if not data then
+            return
+        end
+
+        local now = os.clock()
+        if now - data.LastEvasiveAt < 0.75 then
+            return
+        end
+
+        data.LastEvasiveAt = now
+        data.EvasiveEndsAt = now + self:GetEvasiveDuration()
+    end
+
+    function runtime:DisconnectCharacter(data)
+        disconnect(data.RagdollConnection)
+        disconnect(data.DashConnection)
+        data.RagdollConnection = nil
+        data.DashConnection = nil
+        data.Character = nil
+        data.WasRagdolled = false
+        data.WasDashing = false
+        data.RagdollGraceUntil = 0
+    end
+
+    function runtime:BindCharacter(player, character)
+        local data = self.Players[player]
+        if not data then
+            return
+        end
+
+        self:DisconnectCharacter(data)
+        data.Character = character
+        if not self.EvasiveEnabled then
+            return
+        end
+
+        data.WasRagdolled = character:GetAttribute("Ragdoll") ~= nil
+        data.WasDashing = character:GetAttribute("Dash") ~= nil
+
+        data.RagdollConnection = character:GetAttributeChangedSignal("Ragdoll"):Connect(function()
+            local current = character:GetAttribute("Ragdoll") ~= nil
+            if data.WasRagdolled and not current then
+                data.RagdollGraceUntil = os.clock() + 0.4
+            end
+            data.WasRagdolled = current
+        end)
+
+        data.DashConnection = character:GetAttributeChangedSignal("Dash"):Connect(function()
+            local current = character:GetAttribute("Dash") ~= nil
+            if current and not data.WasDashing
+                and (data.WasRagdolled or os.clock() <= data.RagdollGraceUntil) then
+                self:StartEvasiveCooldown(player)
+            end
+            data.WasDashing = current
+        end)
+    end
+
+    function runtime:EnsureCharacterMonitor(player, data)
+        if not data.CharacterAddedConnection then
+            data.CharacterAddedConnection = player.CharacterAdded:Connect(function(character)
+                self:BindCharacter(player, character)
+            end)
+        end
+        local character = player.Character
+        if character and character ~= data.Character then
+            self:BindCharacter(player, character)
+        elseif not character and data.Character then
+            self:DisconnectCharacter(data)
+        end
+    end
+
+    function runtime:AddPlayer(player)
+        if self.Players[player] or (player == LocalPlayer and not self.EvasiveEnabled) then
+            return
+        end
+
+        local data = {
+            Character = nil,
+            CharacterAddedConnection = nil,
+            RagdollConnection = nil,
+            DashConnection = nil,
+            RagdollText = nil,
+            EvasiveText = nil,
+            EvasiveEndsAt = 0,
+            LastEvasiveAt = -math.huge,
+            RagdollGraceUntil = 0,
+            WasRagdolled = false,
+            WasDashing = false,
+        }
+        self.Players[player] = data
+
+        if self.RagdollEnabled and player ~= LocalPlayer then
+            data.RagdollText = createText(15)
+        end
+        if self.EvasiveEnabled then
+            data.EvasiveText = createText(15)
+            self:EnsureCharacterMonitor(player, data)
+        end
+    end
+
+    function runtime:RemovePlayer(player)
+        local data = self.Players[player]
+        if not data then
+            return
+        end
+
+        self:DisconnectCharacter(data)
+        disconnect(data.CharacterAddedConnection)
+        removeDrawing(data.RagdollText)
+        removeDrawing(data.EvasiveText)
+        self.Players[player] = nil
+    end
+
+    function runtime:ConnectDashSignal()
+        if self.DashConnection then
+            return
+        end
+
+        local now = os.clock()
+        if now - self.LastDashConnectAttempt < 1 then
+            return
+        end
+        self.LastDashConnectAttempt = now
+
+        local remoteLibrary = RemoteCache.RemoteLibrary
+        if not remoteLibrary then
+            local core = RemoteCache.Core
+            if core then
+                local success, result = pcall(core.Library, "Remote")
+                if success and type(result) == "table" then
+                    remoteLibrary = result
+                    RemoteCache.RemoteLibrary = result
+                end
+            end
+        end
+        if not remoteLibrary or type(remoteLibrary.Get) ~= "function" then
+            return
+        end
+
+        local success, signal = pcall(remoteLibrary.Get, "Dash")
+        if not success or not signal then
+            return
+        end
+
+        local connected, connection = pcall(function()
+            return signal:Connect(function(character, _direction, _offset, isRagdollCancel)
+                if not self.EvasiveEnabled or isRagdollCancel ~= true then
+                    return
+                end
+                local player = typeof(character) == "Instance"
+                    and Players:GetPlayerFromCharacter(character)
+                if player then
+                    self:StartEvasiveCooldown(player)
+                end
+            end)
+        end)
+        if connected then
+            self.DashConnection = connection
+        end
+    end
+
+    function runtime:UpdateRagdoll(data, character, root, camera, now)
+        local text = data.RagdollText
+        local module = self.RagdollModule
+        if not text or not module then
+            return
+        end
+
+        local startTime = module.StartClocks[character]
+        local endTime = module.EndClocks[character]
+        if type(startTime) ~= "number" or type(endTime) ~= "number" or endTime <= now then
+            text.Visible = false
+            return
+        end
+
+        local screenPosition, onScreen = camera:WorldToViewportPoint(root.Position + self.RagdollOffset)
+        if not onScreen or screenPosition.Z <= 0 then
+            text.Visible = false
+            return
+        end
+
+        local remaining = endTime - now
+        local duration = math.max(endTime - startTime, 0.001)
+        text.Text = string.format("Ragdoll: %.1fs", remaining)
+        text.Color = getRagdollColor(remaining / duration)
+        text.Position = Vector2.new(screenPosition.X, screenPosition.Y)
+        text.Visible = true
+    end
+
+    function runtime:UpdateEvasive(player, data, root, camera, now)
+        local text = data.EvasiveText
+        if not text then
+            return
+        end
+
+        local remaining = math.max(data.EvasiveEndsAt - now, 0)
+        if player == LocalPlayer then
+            if remaining > 0 then
+                text.Text = string.format("Evasive: %.1fs", remaining)
+                text.Color = Color3.fromRGB(255, 100, 255)
+            else
+                text.Text = "Evasive: READY"
+                text.Color = Color3.fromRGB(100, 200, 255)
+            end
+            text.Position = Vector2.new(camera.ViewportSize.X * 0.5, 70)
+            text.Visible = true
+            return
+        end
+
+        local screenPosition, onScreen = camera:WorldToViewportPoint(root.Position + self.EvasiveOffset)
+        if not onScreen or screenPosition.Z <= 0 then
+            text.Visible = false
+            return
+        end
+
+        if remaining > 0 then
+            text.Text = string.format("Evasive: %.1fs", remaining)
+            text.Color = Color3.fromRGB(255, 100, 255)
+        else
+            text.Text = "Evasive: READY"
+            text.Color = Color3.fromRGB(100, 200, 255)
+        end
+        text.Position = Vector2.new(screenPosition.X, screenPosition.Y)
+        text.Visible = true
+    end
+
+    function runtime:Update(deltaTime)
+        self.RenderAccumulator = self.RenderAccumulator + deltaTime
+        if self.RenderAccumulator < self.RenderInterval then
+            return
+        end
+        self.RenderAccumulator = 0
+
+        if self.RagdollEnabled and not self.RagdollModule then
+            self:LoadRagdollModule()
+        end
+        if self.EvasiveEnabled and not self.DashConnection then
+            self:ConnectDashSignal()
+        end
+
+        local camera = workspace.CurrentCamera
+        if not camera then
+            return
+        end
+
+        local now = os.clock()
+        for player, data in pairs(self.Players) do
+            local characterData = SharedRuntime:GetCharacterData(player)
+            local character = characterData and characterData.Character
+            local root = characterData and characterData.Root
+            if root then
+                if self.RagdollEnabled then
+                    self:UpdateRagdoll(data, character, root, camera, now)
+                end
+                if self.EvasiveEnabled then
+                    self:UpdateEvasive(player, data, root, camera, now)
+                end
+            else
+                if data.RagdollText then
+                    data.RagdollText.Visible = false
+                end
+                if data.EvasiveText then
+                    data.EvasiveText.Visible = false
+                end
+            end
+        end
+    end
+
+    function runtime:Start()
+        if self.Running then return end
+        self.Running = true
+
+        for _, player in ipairs(Players:GetPlayers()) do
+            self:AddPlayer(player)
+        end
+        self.PlayerAddedConnection = Players.PlayerAdded:Connect(function(player)
+            self:AddPlayer(player)
+        end)
+        self.PlayerRemovingConnection = Players.PlayerRemoving:Connect(function(player)
+            self:RemovePlayer(player)
+        end)
+        SharedRuntime:AddJob("CombatStatusESP", "Render", self.RenderInterval, function(deltaTime)
+            self:Update(deltaTime)
+        end)
+    end
+
+    function runtime:Stop()
+        disconnect(self.PlayerAddedConnection)
+        disconnect(self.PlayerRemovingConnection)
+        SharedRuntime:RemoveJob("CombatStatusESP", "Render")
+        disconnect(self.DashConnection)
+        self.PlayerAddedConnection = nil
+        self.PlayerRemovingConnection = nil
+        self.Running = false
+        self.DashConnection = nil
+        self.LastDashConnectAttempt = 0
+        self.RenderAccumulator = 0
+
+        local playersToRemove = {}
+        for player in pairs(self.Players) do
+            playersToRemove[#playersToRemove + 1] = player
+        end
+        for _, player in ipairs(playersToRemove) do
+            self:RemovePlayer(player)
+        end
+    end
+
+    function runtime:SetRagdollEnabled(enabled)
+        self.RagdollEnabled = enabled
+        if enabled then
+            self:LoadRagdollModule()
+            self:Start()
+            for player, data in pairs(self.Players) do
+                if player ~= LocalPlayer and not data.RagdollText then
+                    data.RagdollText = createText(15)
+                end
+            end
+        else
+            for _, data in pairs(self.Players) do
+                removeDrawing(data.RagdollText)
+                data.RagdollText = nil
+            end
+            if not self.EvasiveEnabled then
+                self:Stop()
+            end
+        end
+    end
+
+    function runtime:SetEvasiveEnabled(enabled)
+        self.EvasiveEnabled = enabled
+        if enabled then
+            self:Start()
+            self:AddPlayer(LocalPlayer)
+            self:ConnectDashSignal()
+            for player, data in pairs(self.Players) do
+                if not data.EvasiveText then
+                    data.EvasiveText = createText(15)
+                end
+                self:EnsureCharacterMonitor(player, data)
+            end
+        else
+            disconnect(self.DashConnection)
+            self.DashConnection = nil
+            for _, data in pairs(self.Players) do
+                self:DisconnectCharacter(data)
+                disconnect(data.CharacterAddedConnection)
+                data.CharacterAddedConnection = nil
+                data.EvasiveEndsAt = 0
+                removeDrawing(data.EvasiveText)
+                data.EvasiveText = nil
+            end
+            if self.RagdollEnabled then
+                self:RemovePlayer(LocalPlayer)
+            end
+            if not self.RagdollEnabled then
+                self:Stop()
+            end
+        end
+    end
+
+    Groups.MiscESP:AddToggle("RagdollESPToggle", {
+        Text = "布娃娃(替身)计时器 ESP",
+        Default = false,
+        Callback = function(value)
+            runtime:SetRagdollEnabled(value)
+        end,
+    })
+
+    Groups.MiscESP:AddToggle("EvasiveESPToggle", {
+        Text = "规避冷却时间 ESP",
+        Default = false,
+        Callback = function(value)
+            runtime:SetEvasiveEnabled(value)
+        end,
+    })
+
+    Library:OnUnload(function()
+        runtime.RagdollEnabled = false
+        runtime.EvasiveEnabled = false
+        runtime:Stop()
+    end)
+end
+
+local QueueRegistered = false
+local AutoLoadFolder = "EltonsHub/Saves/Ultimate Battlegrounds1"
+local AutoLoadStatePath = AutoLoadFolder .. "/auto_load_script.txt"
+
+local function readAutoLoadState()
+    local success, enabled = pcall(function()
+        return isfile(AutoLoadStatePath)
+            and string.lower((readfile(AutoLoadStatePath):match("^%s*(.-)%s*$") or "")) == "true"
+    end)
+    return success and enabled == true
+end
+
+local function saveAutoLoadState(enabled)
+    pcall(function()
+        if not isfolder("EltonsHub") then makefolder("EltonsHub") end
+        if not isfolder("EltonsHub/Saves") then makefolder("EltonsHub/Saves") end
+        if not isfolder(AutoLoadFolder) then makefolder(AutoLoadFolder) end
+        writefile(AutoLoadStatePath, enabled and "true" or "false")
+    end)
+end
+
+local function registerAutoLoadQueue()
+    if QueueRegistered or type(queue_on_teleport) ~= "function" then return end
+    queue_on_teleport([[
+        local path = "EltonsHub/Saves/Ultimate Battlegrounds1/auto_load_script.txt"
+        local enabled = false
+        pcall(function()
+            enabled = isfile(path)
+                and string.lower((readfile(path):match("^%s*(.-)%s*$") or "")) == "true"
+        end)
+        if enabled then
+            loadstring(game:HttpGet("https://lua-guard.xyz/api/raw/66d8d3f046a93ff0adb1bb3543a7c290"))()
+        end
+    ]])
+    QueueRegistered = true
+end
+
+local AutoLoadEnabled = readAutoLoadState()
+
+Groups.FarmAutoFarm:AddToggle("AutoLoadScript", {
+    Text = "自动加载脚本",
+    Default = AutoLoadEnabled,
+    Callback = function(enabled)
+        AutoLoadEnabled = enabled
+        saveAutoLoadState(enabled)
+        if enabled then registerAutoLoadQueue() end
+    end
+})
+
+if AutoLoadEnabled then registerAutoLoadQueue() end
+
+
+local MenuGroup = TabPages.Settings:AddGroupbox({
+    Side = "Right",
+    Name = "菜单",
+    PopOut = false,
+})
+MenuGroup:AddToggle("KeybindMenuOpen", {
+    Text = "打开按键绑定菜单",
+    Default = Library.KeybindFrame.Visible,
+    Callback = function(value)
+        Library.KeybindFrame.Visible = value
+    end,
+})
+MenuGroup:AddToggle("ShowCustomCursor", {
+    Text = "自定义光标",
+    Default = Library.ShowCustomCursor,
+    Callback = function(value)
+        Library.ShowCustomCursor = value
+    end,
+})
+MenuGroup:AddDropdown("LibraryDPIScale", {
+    Text = "界面缩放",
+    Values = {
+        "20%", "25%", "30%", "35%", "40%", "45%",
+        "50%", "55%", "60%", "65%", "70%", "75%",
+        "80%", "85%", "90%", "95%", "100%",
+    },
+    Default = IsMobileDevice and 10 or 17,
+    Multi = false,
+    Callback = function(value)
+        Library:SetDPIScale(tonumber(value:match("%d+")) or 100)
+    end,
+})
+MenuGroup:AddLabel("菜单绑定"):AddKeyPicker("MenuKeybind", {
+    Default = "LeftAlt",
+    NoUI = true,
+    Text = "菜单按键绑定",
+})
+Library.ToggleKeybind = Options.MenuKeybind
+
+MenuGroup:AddButton("重置菜单按键绑定", function()
+    Options.MenuKeybind:SetValue({ "LeftAlt", "Toggle", {} })
+end)
+
+MenuGroup:AddButton("卸载脚本", function()
+    for _, toggle in pairs(Library.Toggles) do
+        if toggle.Value then
+            pcall(toggle.SetValue, toggle, false)
+        end
+    end
+    Library:Unload()
+end)
+
+Library:OnUnload(function()
+    KillAuraConfig.KillAuraEnabled = false
+    stopKillAuraAttack()
+    stopKillAuraRange()
+    stopKillAuraRangeVisual()
+    pcall(state.restore)
+    RespawnRuntime.RestoreGeneration = RespawnRuntime.RestoreGeneration + 1
+    disconnectRespawnCharacter()
+    if RespawnRuntime.CharacterAddedConnection and RespawnRuntime.CharacterAddedConnection.Connected then
+        RespawnRuntime.CharacterAddedConnection:Disconnect()
+    end
+    RespawnRuntime.CharacterAddedConnection = nil
+    local controlGui = Library.ControlButtonGui
+    if controlGui and controlGui.Parent then
+        controlGui:Destroy()
+    end
+    Library.ControlButtonGui = nil
+    local environment = getgenv and getgenv() or _G
+    if environment._UBG == Library then
+        environment._UBG = nil
+    end
+end)
+
+ThemeManager:SetLibrary(Library)
+SaveManager:SetLibrary(Library)
+SaveManager:IgnoreThemeSettings()
+SaveManager:SetIgnoreIndexes({ "MenuKeybind", "AutoLoadScript" })
+ThemeManager:SetFolder("EltonsHub/Ultimate Battlegrounds1")
+SaveManager:SetFolder("EltonsHub/Saves/Ultimate Battlegrounds1")
+ThemeManager:SetDefaultTheme("Material")
+SaveManager:BuildConfigSection(TabPages.Settings)
+ThemeManager:ApplyToTab(TabPages.Settings)
+TabPages.Rage:Show()
+SaveManager:LoadAutoloadConfig()
+if Library.Toggles.AutoLoadScript then
+    Library.Toggles.AutoLoadScript:SetValue(readAutoLoadState())
+end
+if IsMobileDevice and Options.LibraryDPIScale then
+    Options.LibraryDPIScale:SetValue("65%")
+end
