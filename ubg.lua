@@ -6613,7 +6613,8 @@ local function registerAutoLoadQueue()
                 and string.lower((readfile(path):match("^%s*(.-)%s*$") or "")) == "true"
         end)
         if enabled then
-            loadstring(game:HttpGet("https://lua-guard.xyz/api/raw/66d8d3f046a93ff0adb1bb3543a7c290"))()
+            loadstring(game:HttpGet("https://raw.githubusercontent.com/Dorotho15/scripts/main/ubg.lua"))()
+
         end
     ]])
     QueueRegistered = true
