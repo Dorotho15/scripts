@@ -3308,6 +3308,9 @@ if type(antiLagState) ~= "table" then
         ReplicationHookInstalled = false,
         Sources = setmetatable({}, {__mode = "k"}),
         DashSources = setmetatable({}, {__mode = "k"}),
+        ReplicationSources = setmetatable({}, {__mode = "k"}),
+        BlacklistedSources = setmetatable({}, {__mode = "k"}),
+        QuarantineStrikes = setmetatable({}, {__mode = "k"}),
         ProtectedModuleCache = setmetatable({}, {__mode = "k"}),
         SuppressedPackets = {},
         SuppressedActionIds = {},
@@ -3317,12 +3320,20 @@ if type(antiLagState) ~= "table" then
     antiLagEnvironment.__ServerLagGuardState = antiLagState
 end
 
-if antiLagState.Version ~= 12 then
+if antiLagState.Version ~= 13 then
     if antiLagState.DescendantConnection then
         pcall(antiLagState.DescendantConnection.Disconnect, antiLagState.DescendantConnection)
         antiLagState.DescendantConnection = nil
     end
+    if antiLagState.CharactersDescendantConnection then
+        pcall(antiLagState.CharactersDescendantConnection.Disconnect, antiLagState.CharactersDescendantConnection)
+        antiLagState.CharactersDescendantConnection = nil
+    end
     antiLagState.Sources = setmetatable({}, {__mode = "k"})
+    antiLagState.DashSources = setmetatable({}, {__mode = "k"})
+    antiLagState.ReplicationSources = setmetatable({}, {__mode = "k"})
+    antiLagState.BlacklistedSources = setmetatable({}, {__mode = "k"})
+    antiLagState.QuarantineStrikes = setmetatable({}, {__mode = "k"})
     antiLagState.ProtectedModuleCache = setmetatable({}, {__mode = "k"})
     antiLagState.SuppressedPackets = {}
     antiLagState.SuppressedActionIds = {}
@@ -3334,12 +3345,17 @@ if antiLagState.Version ~= 12 then
     antiLagState.SuppressedActionTail = 0
 end
 
-antiLagState.Version = 12
+antiLagState.Version = 13
 antiLagState.Enabled = false
 antiLagState.StrictEnabled = false
 antiLagState.MinimumAbilityInterval = 2.5
 antiLagState.MinimumDashInterval = 0.75
-antiLagState.MaximumCoordinate = 1000000
+antiLagState.DashBurstWindow = 0.5
+antiLagState.DashBurstLimit = 6
+antiLagState.DashQuarantineDuration = 3
+antiLagState.MaximumCoordinate = 25000
+antiLagState.ReplicationSpikeDistance = 800
+antiLagState.ReplicationSpikeWindow = 0.15
 antiLagState.PacketLifetime = 3
 antiLagState.MaximumSuppressedEntries = 512
 antiLagState.GenericWindowDuration = 0.75
@@ -3347,14 +3363,24 @@ antiLagState.GenericWindowLimit = 8
 antiLagState.GenericRapidInterval = 0.06
 antiLagState.GenericRapidLimit = 3
 antiLagState.GenericQuarantineDuration = 2.5
+antiLagState.BlacklistStrikeWindow = 15
+antiLagState.BlacklistStrikeLimit = 3
+antiLagState.BlacklistDuration = 30
 antiLagState.FallbackWindowDuration = 0.25
 antiLagState.FallbackBurstLimit = 10
 antiLagState.FallbackQuarantineDuration = 1.5
 antiLagState.FallbackWindowStarted = 0
 antiLagState.FallbackWindowCount = 0
 antiLagState.FallbackQuarantinedUntil = 0
+antiLagState.AutoPanicEnabled = true
+antiLagState.AutoPanicDuration = 5
+antiLagState.AutoPanicUntil = 0
+antiLagState.AutoPanicLastBlocked = 0
 antiLagState.Sources = antiLagState.Sources or setmetatable({}, {__mode = "k"})
 antiLagState.DashSources = antiLagState.DashSources or setmetatable({}, {__mode = "k"})
+antiLagState.ReplicationSources = antiLagState.ReplicationSources or setmetatable({}, {__mode = "k"})
+antiLagState.BlacklistedSources = antiLagState.BlacklistedSources or setmetatable({}, {__mode = "k"})
+antiLagState.QuarantineStrikes = antiLagState.QuarantineStrikes or setmetatable({}, {__mode = "k"})
 antiLagState.ProtectedModuleCache = antiLagState.ProtectedModuleCache or setmetatable({}, {__mode = "k"})
 antiLagState.SuppressedPackets = antiLagState.SuppressedPackets or antiLagState.SuppressedIDs or {}
 antiLagState.SuppressedActionIds = antiLagState.SuppressedActionIds or antiLagState.SuppressedActionIDs or {}
@@ -3386,6 +3412,71 @@ local strictEffectClasses = {
     Highlight = true,
 }
 
+local function isEffectiveStrictMode(now)
+    if antiLagState.StrictEnabled then
+        return true
+    end
+    if antiLagState.Enabled and antiLagState.AutoPanicEnabled then
+        return (now or os.clock()) < (antiLagState.AutoPanicUntil or 0)
+    end
+    return false
+end
+
+local function isLocalPlayerDescendant(instance)
+    local localChar = LocalPlayer.Character
+    return localChar ~= nil and (instance == localChar or instance:IsDescendantOf(localChar))
+end
+
+local function neutralizeTransientInstance(instance)
+    if not instance or not instance.Parent then return end
+    if isLocalPlayerDescendant(instance) then return end
+
+    local className = instance.ClassName
+    if className == "ParticleEmitter" or className == "Trail" or className == "Beam"
+        or className == "Smoke" or className == "Fire" or className == "Sparkles" then
+        pcall(function() instance.Enabled = false end)
+    elseif className == "Sound" then
+        pcall(function()
+            instance.Volume = 0
+            instance:Stop()
+        end)
+    elseif className == "Highlight" then
+        pcall(function() instance.Enabled = false end)
+    end
+
+    task.defer(pcall, instance.Destroy, instance)
+end
+
+local function isFiniteNumber(value)
+    return type(value) == "number" and value == value and math.abs(value) < math.huge
+end
+
+local function isSourceBlacklisted(sourceCharacter, now)
+    if not sourceCharacter then return false end
+    local expiresAt = antiLagState.BlacklistedSources[sourceCharacter]
+    if expiresAt then
+        if now < expiresAt then
+            return true
+        end
+        antiLagState.BlacklistedSources[sourceCharacter] = nil
+    end
+    return false
+end
+
+local function recordQuarantineStrike(sourceCharacter, now)
+    if not sourceCharacter then return end
+    local strike = antiLagState.QuarantineStrikes[sourceCharacter]
+    if not strike or now - strike.WindowStart >= antiLagState.BlacklistStrikeWindow then
+        strike = { WindowStart = now, Count = 0 }
+        antiLagState.QuarantineStrikes[sourceCharacter] = strike
+    end
+    strike.Count = strike.Count + 1
+    if strike.Count >= antiLagState.BlacklistStrikeLimit then
+        antiLagState.BlacklistedSources[sourceCharacter] = now + antiLagState.BlacklistDuration
+        strike.Count = 0
+    end
+end
+
 local function antiLagPacketKey(owner, actionId)
     return tostring(owner or "") .. "\0" .. tostring(actionId or "")
 end
@@ -3407,6 +3498,7 @@ end
 
 local function isStrictTransientInstance(instance)
     if not instance or not instance.Parent then return false end
+    if isLocalPlayerDescendant(instance) then return false end
 
     for _, folder in ipairs(antiLagState.TransientFolders) do
         if folder.Parent and instance ~= folder and instance:IsDescendantOf(folder) then
@@ -3430,22 +3522,23 @@ local function clearStrictTransientFolders()
             for _, bucket in ipairs(folder:GetChildren()) do
                 if bucket:IsA("Folder") then
                     for _, instance in ipairs(bucket:GetChildren()) do
-                        pcall(instance.Destroy, instance)
+                        neutralizeTransientInstance(instance)
                     end
                 else
-                    pcall(bucket.Destroy, bucket)
+                    neutralizeTransientInstance(bucket)
                 end
             end
         else
             for _, instance in ipairs(folder:GetChildren()) do
-                pcall(instance.Destroy, instance)
+                neutralizeTransientInstance(instance)
             end
         end
     end
 end
 
 local function shouldDestroyFallbackTransient(instance)
-    if not antiLagState.Enabled or antiLagState.StrictEnabled
+    local now = os.clock()
+    if not antiLagState.Enabled or isEffectiveStrictMode(now)
         or not instance or not instance.Parent then
         return false
     end
@@ -3456,7 +3549,6 @@ local function shouldDestroyFallbackTransient(instance)
         return false
     end
 
-    local now = os.clock()
     if now - antiLagState.FallbackWindowStarted >= antiLagState.FallbackWindowDuration then
         antiLagState.FallbackWindowStarted = now
         antiLagState.FallbackWindowCount = 0
@@ -3478,6 +3570,11 @@ local function cleanAntiLagCache(now)
     for actionId, expiresAt in pairs(antiLagState.SuppressedActionIds) do
         if expiresAt <= now then
             antiLagState.SuppressedActionIds[actionId] = nil
+        end
+    end
+    for source, expiresAt in pairs(antiLagState.BlacklistedSources) do
+        if expiresAt <= now then
+            antiLagState.BlacklistedSources[source] = nil
         end
     end
 end
@@ -3585,7 +3682,7 @@ local function shouldBlockLagAbility(sourceCharacter, abilityModule, actionId)
     end
 
     local now = os.clock()
-    if antiLagState.StrictEnabled then
+    if isEffectiveStrictMode(now) then
         antiLagState.BlockedCalls = (antiLagState.BlockedCalls or 0) + 1
         return true
     end
@@ -3597,6 +3694,11 @@ local function shouldBlockLagAbility(sourceCharacter, abilityModule, actionId)
 
     if classification == "AlwaysBlock" then
         antiLagState.BlockedCalls = (antiLagState.BlockedCalls or 0) + 1
+        return true
+    end
+
+    if isSourceBlacklisted(sourceCharacter, now) then
+        suppressLagPacket(sourceCharacter, actionId, now)
         return true
     end
 
@@ -3630,6 +3732,7 @@ local function shouldBlockLagAbility(sourceCharacter, abilityModule, actionId)
 
     if knownLagger then
         if now - sourceState.LastAccepted < antiLagState.MinimumAbilityInterval then
+            recordQuarantineStrike(sourceCharacter, now)
             suppressLagPacket(sourceCharacter, actionId, now)
             return true
         end
@@ -3657,6 +3760,7 @@ local function shouldBlockLagAbility(sourceCharacter, abilityModule, actionId)
         local exceededRapid = sourceState.RapidCount >= antiLagState.GenericRapidLimit
         if exceededWindow or exceededRapid then
             sourceState.QuarantinedUntil = now + antiLagState.GenericQuarantineDuration
+            recordQuarantineStrike(sourceCharacter, now)
             suppressLagPacket(sourceCharacter, actionId, now)
             return true
         end
@@ -3683,7 +3787,7 @@ local function shouldBlockIndexedAction(abilityModule, actionId)
         return false
     end
     local classification = classifyLagAbility(abilityModule)
-    if antiLagState.StrictEnabled and classification then
+    if isEffectiveStrictMode() and classification then
         return true
     end
     if classification == "AlwaysBlock" then
@@ -3703,14 +3807,48 @@ local function shouldBlockDash(sourceCharacter)
         return false
     end
 
-    if antiLagState.StrictEnabled then
+    local now = os.clock()
+    if isEffectiveStrictMode(now) or isSourceBlacklisted(sourceCharacter, now) then
+        antiLagState.BlockedCalls = (antiLagState.BlockedCalls or 0) + 1
         return true
     end
 
-    local now = os.clock()
-    local lastDash = antiLagState.DashSources[sourceCharacter] or 0
-    antiLagState.DashSources[sourceCharacter] = now
-    return now - lastDash < antiLagState.MinimumDashInterval
+    local dashState = antiLagState.DashSources[sourceCharacter]
+    if type(dashState) ~= "table" then
+        dashState = {
+            LastAccepted = 0,
+            WindowStart = now,
+            Count = 0,
+            QuarantinedUntil = 0,
+        }
+        antiLagState.DashSources[sourceCharacter] = dashState
+    end
+
+    if now < dashState.QuarantinedUntil then
+        antiLagState.BlockedCalls = (antiLagState.BlockedCalls or 0) + 1
+        return true
+    end
+
+    if now - dashState.WindowStart >= antiLagState.DashBurstWindow then
+        dashState.WindowStart = now
+        dashState.Count = 0
+    end
+    dashState.Count = dashState.Count + 1
+
+    if dashState.Count >= antiLagState.DashBurstLimit then
+        dashState.QuarantinedUntil = now + antiLagState.DashQuarantineDuration
+        recordQuarantineStrike(sourceCharacter, now)
+        antiLagState.BlockedCalls = (antiLagState.BlockedCalls or 0) + 1
+        return true
+    end
+
+    if now - dashState.LastAccepted < antiLagState.MinimumDashInterval then
+        antiLagState.BlockedCalls = (antiLagState.BlockedCalls or 0) + 1
+        return true
+    end
+
+    dashState.LastAccepted = now
+    return false
 end
 
 local function shouldBlockReplication(sourceCharacter, replicatedCFrame)
@@ -3721,18 +3859,63 @@ local function shouldBlockReplication(sourceCharacter, replicatedCFrame)
         return false
     end
 
+    local now = os.clock()
+    if isSourceBlacklisted(sourceCharacter, now) then
+        antiLagState.BlockedCalls = (antiLagState.BlockedCalls or 0) + 1
+        return true
+    end
+
     if typeof(replicatedCFrame) ~= "CFrame" then
         return false
     end
 
-    local position = replicatedCFrame.Position
+    local components = { replicatedCFrame:GetComponents() }
+    for index = 1, 12 do
+        if not isFiniteNumber(components[index]) then
+            recordQuarantineStrike(sourceCharacter, now)
+            antiLagState.BlockedCalls = (antiLagState.BlockedCalls or 0) + 1
+            return true
+        end
+    end
+
     local limit = antiLagState.MaximumCoordinate
-    return position.X ~= position.X
-        or position.Y ~= position.Y
-        or position.Z ~= position.Z
-        or math.abs(position.X) > limit
-        or math.abs(position.Y) > limit
-        or math.abs(position.Z) > limit
+    if math.abs(components[1]) > limit
+        or math.abs(components[2]) > limit
+        or math.abs(components[3]) > limit then
+        recordQuarantineStrike(sourceCharacter, now)
+        antiLagState.BlockedCalls = (antiLagState.BlockedCalls or 0) + 1
+        return true
+    end
+
+    local position = replicatedCFrame.Position
+    local repState = antiLagState.ReplicationSources[sourceCharacter]
+    if not repState then
+        antiLagState.ReplicationSources[sourceCharacter] = {
+            LastPosition = position,
+            LastTime = now,
+            Spikes = 0,
+        }
+        return false
+    end
+
+    local elapsed = now - repState.LastTime
+    local distance = (position - repState.LastPosition).Magnitude
+    repState.LastPosition = position
+    repState.LastTime = now
+
+    if elapsed < antiLagState.ReplicationSpikeWindow
+        and distance > antiLagState.ReplicationSpikeDistance then
+        repState.Spikes = repState.Spikes + 1
+        if repState.Spikes >= 2 then
+            recordQuarantineStrike(sourceCharacter, now)
+            antiLagState.BlockedCalls = (antiLagState.BlockedCalls or 0) + 1
+            return true
+        end
+    else
+        repState.Spikes = math.max(0, repState.Spikes - 1)
+    end
+
+    return false
 end
 
 local function destroySuppressedInstance(instance)
@@ -3741,13 +3924,16 @@ local function destroySuppressedInstance(instance)
         or not instance.Parent then
         return
     end
+    if isLocalPlayerDescendant(instance) then
+        return
+    end
 
-    if antiLagState.StrictEnabled then
+    if isEffectiveStrictMode() then
         if #antiLagState.TransientFolders == 0 then
             refreshStrictFolders()
         end
         if isStrictTransientInstance(instance) then
-            pcall(instance.Destroy, instance)
+            neutralizeTransientInstance(instance)
             return
         end
     end
@@ -3759,7 +3945,7 @@ local function destroySuppressedInstance(instance)
     end
 
     if (antiLagState.SuppressedPackets[antiLagPacketKey(owner, actionId)] or 0) > os.clock() then
-        pcall(instance.Destroy, instance)
+        neutralizeTransientInstance(instance)
     end
 end
 
@@ -3889,41 +4075,85 @@ local function installAntiLagServer()
     return true
 end
 
+local function handleAntiLagDescendant(instance)
+    if isLocalPlayerDescendant(instance) then
+        return
+    end
+
+    if isEffectiveStrictMode() then
+        if #antiLagState.TransientFolders == 0 then
+            refreshStrictFolders()
+        end
+        if isStrictTransientInstance(instance) then
+            neutralizeTransientInstance(instance)
+            return
+        end
+    end
+
+    if shouldDestroyFallbackTransient(instance) then
+        neutralizeTransientInstance(instance)
+        antiLagState.FallbackBlocked = (antiLagState.FallbackBlocked or 0) + 1
+        return
+    end
+
+    local shouldInspect = antiLagState.Enabled and instance:GetAttribute("ID") ~= nil
+    if shouldInspect then
+        task.defer(function()
+            local destroy = antiLagState.DestroySuppressedInstance
+            if destroy then destroy(instance) end
+        end)
+    end
+end
+
 local function updateAntiLagDescendantConnection()
     local shouldConnect = antiLagState.Enabled or antiLagState.StrictEnabled
-    if shouldConnect and not antiLagState.DescendantConnection then
-        refreshStrictFolders()
-        local connectionRoot = workspace:FindFirstChild("Misc") or workspace
-        antiLagState.DescendantRoot = connectionRoot
-        antiLagState.DescendantConnection = connectionRoot.DescendantAdded:Connect(function(instance)
-            if antiLagState.StrictEnabled then
-                if #antiLagState.TransientFolders == 0 then
-                    refreshStrictFolders()
-                end
-                if isStrictTransientInstance(instance) then
-                    pcall(instance.Destroy, instance)
-                    return
-                end
+    if shouldConnect then
+        if not antiLagState.DescendantConnection then
+            refreshStrictFolders()
+            local connectionRoot = workspace:FindFirstChild("Misc") or workspace
+            antiLagState.DescendantRoot = connectionRoot
+            antiLagState.DescendantConnection = connectionRoot.DescendantAdded:Connect(handleAntiLagDescendant)
+        end
+        if antiLagState.DescendantRoot ~= workspace and not antiLagState.CharactersDescendantConnection then
+            local charactersFolder = workspace:FindFirstChild("Characters")
+            if charactersFolder then
+                antiLagState.CharactersDescendantConnection = charactersFolder.DescendantAdded:Connect(handleAntiLagDescendant)
             end
+        end
+    else
+        if antiLagState.DescendantConnection then
+            antiLagState.DescendantConnection:Disconnect()
+            antiLagState.DescendantConnection = nil
+            antiLagState.DescendantRoot = nil
+        end
+        if antiLagState.CharactersDescendantConnection then
+            antiLagState.CharactersDescendantConnection:Disconnect()
+            antiLagState.CharactersDescendantConnection = nil
+        end
+    end
+end
 
-            if shouldDestroyFallbackTransient(instance) then
-                pcall(instance.Destroy, instance)
-                antiLagState.FallbackBlocked = (antiLagState.FallbackBlocked or 0) + 1
-                return
-            end
+local function updateAntiLagAutoPanicJob()
+    if antiLagState.Enabled and antiLagState.AutoPanicEnabled and not antiLagState.StrictEnabled then
+        antiLagState.AutoPanicLastBlocked = antiLagState.BlockedCalls or 0
+        SharedRuntime:AddJob("AntiLagAutoPanic", "Heartbeat", 0.25, function(elapsed)
+            if not antiLagState.Enabled or antiLagState.StrictEnabled then return end
+            local currentBlocked = antiLagState.BlockedCalls or 0
+            local deltaBlocked = currentBlocked - (antiLagState.AutoPanicLastBlocked or 0)
+            antiLagState.AutoPanicLastBlocked = currentBlocked
 
-            local shouldInspect = antiLagState.Enabled and instance:GetAttribute("ID") ~= nil
-            if shouldInspect then
-                task.defer(function()
-                    local destroy = antiLagState.DestroySuppressedInstance
-                    if destroy then destroy(instance) end
-                end)
+            if elapsed > 0.1 and deltaBlocked >= 15 then
+                local now = os.clock()
+                if now >= (antiLagState.AutoPanicUntil or 0) then
+                    antiLagState.AutoPanicUntil = now + antiLagState.AutoPanicDuration
+                    task.spawn(clearStrictTransientFolders)
+                else
+                    antiLagState.AutoPanicUntil = now + antiLagState.AutoPanicDuration
+                end
             end
         end)
-    elseif not shouldConnect and antiLagState.DescendantConnection then
-        antiLagState.DescendantConnection:Disconnect()
-        antiLagState.DescendantConnection = nil
-        antiLagState.DescendantRoot = nil
+    else
+        SharedRuntime:RemoveJob("AntiLagAutoPanic", "Heartbeat")
     end
 end
 
@@ -3938,9 +4168,14 @@ local function clearAntiLagRuntimeState()
     antiLagState.SuppressedActionTail = 0
     antiLagState.Sources = setmetatable({}, {__mode = "k"})
     antiLagState.DashSources = setmetatable({}, {__mode = "k"})
+    antiLagState.ReplicationSources = setmetatable({}, {__mode = "k"})
+    antiLagState.BlacklistedSources = setmetatable({}, {__mode = "k"})
+    antiLagState.QuarantineStrikes = setmetatable({}, {__mode = "k"})
     antiLagState.FallbackWindowStarted = 0
     antiLagState.FallbackWindowCount = 0
     antiLagState.FallbackQuarantinedUntil = 0
+    antiLagState.AutoPanicUntil = 0
+    antiLagState.AutoPanicLastBlocked = 0
 end
 
 local function setAntiLagServerEnabled(enabled)
@@ -3949,8 +4184,10 @@ local function setAntiLagServerEnabled(enabled)
         task.spawn(function()
             pcall(installAntiLagServer)
             updateAntiLagDescendantConnection()
+            updateAntiLagAutoPanicJob()
         end)
     else
+        updateAntiLagAutoPanicJob()
         updateAntiLagDescendantConnection()
         if not antiLagState.StrictEnabled then
             clearAntiLagRuntimeState()
@@ -3963,10 +4200,12 @@ local function setAntiLagServerV2Enabled(enabled)
     if antiLagState.StrictEnabled then
         task.spawn(function()
             pcall(installAntiLagServer)
+            updateAntiLagAutoPanicJob()
             updateAntiLagDescendantConnection()
             clearStrictTransientFolders()
         end)
     else
+        updateAntiLagAutoPanicJob()
         updateAntiLagDescendantConnection()
         if not antiLagState.Enabled then
             clearAntiLagRuntimeState()
@@ -3980,6 +4219,7 @@ antiLagState.SetStrictEnabled = setAntiLagServerV2Enabled
 Library:OnUnload(function()
     antiLagState.Enabled = false
     antiLagState.StrictEnabled = false
+    updateAntiLagAutoPanicJob()
     updateAntiLagDescendantConnection()
     clearAntiLagRuntimeState()
 end)
