@@ -15,6 +15,10 @@ end
 
 loadstring(game:HttpGet("https://eltonshub-loader.netlify.app/Bypass.lua"))()
 
+if not game:IsLoaded() then
+    game.Loaded:Wait()
+end
+
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -25,6 +29,10 @@ local UserInputService = game:GetService("UserInputService")
 local CoreGui = game:GetService("CoreGui")
 local Debris = game:GetService("Debris")
 local LocalPlayer = Players.LocalPlayer
+while not LocalPlayer do
+    Players:GetPropertyChangedSignal("LocalPlayer"):Wait()
+    LocalPlayer = Players.LocalPlayer
+end
 
 -- ============================================================================
 -- TECH UI // MINIMALIST SCI-FI INTERFACE
@@ -3822,9 +3830,13 @@ do
         end
     end)
 
-    local blockRemote = ReplicatedStorage
+    local combatFolder = ReplicatedStorage
         :WaitForChild("Remotes")
         :WaitForChild("Combat")
+    local blockRemote = combatFolder:IsA("RemoteEvent")
+        and combatFolder
+        or combatFolder:FindFirstChild("Block")
+
     local BlockState = {
         SimpleEnabled = false,
         SimpleThread = nil,
@@ -3833,11 +3845,16 @@ do
     }
 
     local function sendCoordinatedBlock(wanted, force)
+        if not blockRemote or not blockRemote:IsA("RemoteEvent") then
+            return
+        end
         local desired = BlockState.SimpleEnabled or wanted == true
         local now = os.clock()
         if force or desired ~= BlockState.LastSent
             or (desired and now - BlockState.LastSendTime >= 0.1) then
-            pcall(blockRemote.FireServer, blockRemote, desired)
+            pcall(function()
+                blockRemote:FireServer(desired)
+            end)
             BlockState.LastSent = desired
             BlockState.LastSendTime = now
         end
