@@ -1433,16 +1433,25 @@ do
         })
     end
 
-    -- Built-in SaveManager (JSON Config Persistence)
+    -- Built-in SaveManager (JSON Config Persistence + Obsidian Legacy Support)
     local TechSaveManager = {
         _lib = TechUI,
         _folder = "EltonsHub/Saves/Ultimate Battlegrounds1",
-        _ignore = {},
+        _ignore = { ConfigNameInput = true, ConfigListDropdown = true },
+        _ignoreTheme = false,
+        _autoloadLoaded = false,
+        _autoloadHadDPI = false,
     }
     function TechSaveManager:SetLibrary(lib) self._lib = lib end
-    function TechSaveManager:IgnoreThemeSettings() end
+    function TechSaveManager:IgnoreThemeSettings()
+        self._ignoreTheme = true
+        self._ignore["TechAccentTheme"] = true
+    end
     function TechSaveManager:SetIgnoreIndexes(list)
-        self._ignore = {}
+        self._ignore = { ConfigNameInput = true, ConfigListDropdown = true }
+        if self._ignoreTheme then
+            self._ignore["TechAccentTheme"] = true
+        end
         if type(list) == "table" then
             for _, k in ipairs(list) do
                 self._ignore[k] = true
@@ -1465,18 +1474,24 @@ do
     end
 
     function TechSaveManager:GetConfigs()
+        local seen = {}
         local out = {}
-        pcall(function()
-            ensureFolder(self._folder)
-            if listfiles then
-                for _, file in ipairs(listfiles(self._folder)) do
-                    local name = file:match("([^/\\]+)%.json$")
-                    if name then
-                        out[#out + 1] = name
+        local function scanDir(dir)
+            pcall(function()
+                if isfolder and isfolder(dir) and listfiles then
+                    for _, file in ipairs(listfiles(dir)) do
+                        local name = file:match("([^/\\]+)%.json$")
+                        if name and not seen[name] then
+                            seen[name] = true
+                            out[#out + 1] = name
+                        end
                     end
                 end
-            end
-        end)
+            end)
+        end
+        pcall(function() ensureFolder(self._folder) end)
+        scanDir(self._folder)
+        scanDir(self._folder .. "/settings")
         table.sort(out)
         if #out == 0 then out[1] = "default" end
         return out
@@ -1504,40 +1519,80 @@ do
 
     function TechSaveManager:Load(name)
         if not name or name == "" then return false end
-        local path = self._folder .. "/" .. name .. ".json"
-        local ok, raw = pcall(function()
-            return isfile and isfile(path) and readfile(path)
-        end)
-        if not ok or not raw then return false end
+        local candidates = {
+            self._folder .. "/" .. name .. ".json",
+            self._folder .. "/settings/" .. name .. ".json",
+        }
+        local raw
+        for _, p in ipairs(candidates) do
+            local ok, content = pcall(function()
+                return isfile and isfile(p) and readfile(p)
+            end)
+            if ok and content and content ~= "" then
+                raw = content
+                break
+            end
+        end
+        if not raw then return false end
         local decodedOk, data = pcall(HttpService.JSONDecode, HttpService, raw)
         if not decodedOk or type(data) ~= "table" then return false end
 
-        if type(data.Toggles) == "table" then
-            for id, val in pairs(data.Toggles) do
-                local t = self._lib.Toggles[id]
-                if t and not self._ignore[id] then
-                    pcall(t.SetValue, t, val)
+        self._autoloadHadDPI = false
+        withPluginIdentity(function()
+            -- TechUI native format
+            if type(data.Toggles) == "table" then
+                for id, val in pairs(data.Toggles) do
+                    local t = self._lib.Toggles[id]
+                    if t and not self._ignore[id] then
+                        pcall(t.SetValue, t, val)
+                    end
                 end
             end
-        end
-        if type(data.Options) == "table" then
-            for id, val in pairs(data.Options) do
-                local o = self._lib.Options[id]
-                if o and not self._ignore[id] then
-                    pcall(o.SetValue, o, val)
+            if type(data.Options) == "table" then
+                for id, val in pairs(data.Options) do
+                    local o = self._lib.Options[id]
+                    if o and not self._ignore[id] then
+                        if id == "LibraryDPIScale" then
+                            self._autoloadHadDPI = true
+                        end
+                        pcall(o.SetValue, o, val)
+                    end
                 end
             end
-        end
+            -- Legacy Obsidian SaveManager format (data.objects)
+            if type(data.objects) == "table" then
+                for _, obj in ipairs(data.objects) do
+                    if type(obj) == "table" and obj.idx and not self._ignore[obj.idx] then
+                        if obj.type == "Toggle" and self._lib.Toggles[obj.idx] then
+                            pcall(self._lib.Toggles[obj.idx].SetValue, self._lib.Toggles[obj.idx], obj.value == true)
+                        elseif obj.type == "KeyPicker" and self._lib.Options[obj.idx] then
+                            pcall(self._lib.Options[obj.idx].SetValue, self._lib.Options[obj.idx], { obj.key or "None", obj.mode or "Toggle" })
+                        elseif self._lib.Options[obj.idx] and obj.value ~= nil then
+                            if obj.idx == "LibraryDPIScale" then
+                                self._autoloadHadDPI = true
+                            end
+                            pcall(self._lib.Options[obj.idx].SetValue, self._lib.Options[obj.idx], obj.value)
+                        end
+                    end
+                end
+            end
+        end)
         return true
     end
 
     function TechSaveManager:LoadAutoloadConfig()
         pcall(function()
-            local autoPath = self._folder .. "/autoload.txt"
-            if isfile and isfile(autoPath) then
-                local name = (readfile(autoPath):match("^%s*(.-)%s*$") or "")
-                if name ~= "" then
-                    self:Load(name)
+            local autoCandidates = {
+                self._folder .. "/autoload.txt",
+                self._folder .. "/settings/autoload.txt",
+            }
+            for _, autoPath in ipairs(autoCandidates) do
+                if isfile and isfile(autoPath) then
+                    local name = (readfile(autoPath):match("^%s*(.-)%s*$") or "")
+                    if name ~= "" and name ~= "none" then
+                        self._autoloadLoaded = self:Load(name)
+                        break
+                    end
                 end
             end
         end)
@@ -1559,6 +1614,7 @@ do
             local cfgName = (nameInput.Value ~= "" and nameInput.Value) or tostring(listDrop.Value)
             if self:Save(cfgName) then
                 listDrop:SetValues(self:GetConfigs())
+                listDrop:SetValue(cfgName)
                 TechUI:Notify("配置已保存: " .. cfgName, 2.5)
             end
         end)
@@ -8410,6 +8466,6 @@ SaveManager:LoadAutoloadConfig()
 if Library.Toggles.AutoLoadScript then
     Library.Toggles.AutoLoadScript:SetValue(readAutoLoadState())
 end
-if IsMobileDevice and Options.LibraryDPIScale then
+if IsMobileDevice and Options.LibraryDPIScale and not SaveManager._autoloadHadDPI then
     Options.LibraryDPIScale:SetValue("75%")
 end
