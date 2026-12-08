@@ -595,16 +595,14 @@ do
                 ScrollBarImageColor3 = TechUI.Theme.TextMuted,
                 ScrollBarImageTransparency = 0.45,
                 CanvasSize = UDim2.fromOffset(0, 0),
+                AutomaticCanvasSize = Enum.AutomaticSize.Y,
                 BorderSizePixel = 0,
             }, TabPage)
-            local leftLayout = create("UIListLayout", {
+            create("UIListLayout", {
                 SortOrder = Enum.SortOrder.LayoutOrder,
                 Padding = UDim.new(0, 10),
             }, LeftCol)
-            create("UIPadding", { PaddingRight = UDim.new(0, 6), PaddingBottom = UDim.new(0, 8) }, LeftCol)
-            TechUI:GiveSignal(leftLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
-                LeftCol.CanvasSize = UDim2.fromOffset(0, leftLayout.AbsoluteContentSize.Y + 12)
-            end))
+            create("UIPadding", { PaddingRight = UDim.new(0, 6), PaddingBottom = UDim.new(0, 12) }, LeftCol)
 
             local RightCol = create("ScrollingFrame", {
                 Size = UDim2.new(0.5, -6, 1, 0),
@@ -614,16 +612,14 @@ do
                 ScrollBarImageColor3 = TechUI.Theme.TextMuted,
                 ScrollBarImageTransparency = 0.45,
                 CanvasSize = UDim2.fromOffset(0, 0),
+                AutomaticCanvasSize = Enum.AutomaticSize.Y,
                 BorderSizePixel = 0,
             }, TabPage)
-            local rightLayout = create("UIListLayout", {
+            create("UIListLayout", {
                 SortOrder = Enum.SortOrder.LayoutOrder,
                 Padding = UDim.new(0, 10),
             }, RightCol)
-            create("UIPadding", { PaddingRight = UDim.new(0, 6), PaddingBottom = UDim.new(0, 8) }, RightCol)
-            TechUI:GiveSignal(rightLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
-                RightCol.CanvasSize = UDim2.fromOffset(0, rightLayout.AbsoluteContentSize.Y + 12)
-            end))
+            create("UIPadding", { PaddingRight = UDim.new(0, 6), PaddingBottom = UDim.new(0, 12) }, RightCol)
 
             local TabObj = {
                 Button = TabBtn,
@@ -1871,6 +1867,7 @@ local KillAuraConfig = {
     TargetSelection = "Closest",
     IgnoreFriends = false,
     IgnoreDeadPlayers = true,
+    BypassStateChecks = false,
     KillAuraLoop = nil,
     AttackLoop = nil,
     FriendCache = {},
@@ -2465,16 +2462,20 @@ local function isValidKillAuraTarget(player, targetData, character, localPositio
     if not targetRoot or not targetRoot.Parent or not targetHumanoid then return false end
 
     local health = getKillAuraHealth(targetHumanoid)
-    local targetCutscene = targetCharacter:GetAttribute("Cutscene")
-    local sameCutscene = targetCutscene == character:GetAttribute("Cutscene") or targetCutscene == nil
-    local grabbedBy = targetCharacter:GetAttribute("Grabbed")
-    local victimOf = targetCharacter:GetAttribute("Victim")
-    local validState = not targetCharacter:GetAttribute("Ignore")
-        and sameCutscene
-        and (not grabbedBy or grabbedBy == character.Name)
-        and (not victimOf or victimOf == character.Name)
-        and not targetCharacter:GetAttribute("Invincible")
-        and not targetCharacter:GetAttribute("Grabbing")
+    local validState = true
+
+    if not KillAuraConfig.BypassStateChecks then
+        local targetCutscene = targetCharacter:GetAttribute("Cutscene")
+        local sameCutscene = targetCutscene == character:GetAttribute("Cutscene") or targetCutscene == nil
+        local grabbedBy = targetCharacter:GetAttribute("Grabbed")
+        local victimOf = targetCharacter:GetAttribute("Victim")
+        validState = not targetCharacter:GetAttribute("Ignore")
+            and sameCutscene
+            and (not grabbedBy or grabbedBy == character.Name)
+            and (not victimOf or victimOf == character.Name)
+            and not targetCharacter:GetAttribute("Invincible")
+            and not targetCharacter:GetAttribute("Grabbing")
+    end
 
     if (KillAuraConfig.IgnoreDeadPlayers and health <= 0)
         or not validState
@@ -3146,6 +3147,14 @@ Groups.RageKillAura:AddToggle("IgnoreDeadPlayerToggle", {
     Default = true,
     Callback = function(Value)
         KillAuraConfig.IgnoreDeadPlayers = Value
+    end,
+})
+
+Groups.RageKillAura:AddToggle("BypassStateChecksToggle", {
+    Text = "无视保护状态 (无敌/过场/抓取)",
+    Default = false,
+    Callback = function(Value)
+        KillAuraConfig.BypassStateChecks = Value
     end,
 })
 
@@ -7270,19 +7279,21 @@ do
             return false
         end
 
-        local targetCutscene = targetCharacter:GetAttribute("Cutscene")
-        local sameCutscene = targetCutscene == nil
-            or targetCutscene == character:GetAttribute("Cutscene")
-        local grabbedBy = targetCharacter:GetAttribute("Grabbed")
-        local victimOf = targetCharacter:GetAttribute("Victim")
+        if not KillAuraConfig.BypassStateChecks then
+            local targetCutscene = targetCharacter:GetAttribute("Cutscene")
+            local sameCutscene = targetCutscene == nil
+                or targetCutscene == character:GetAttribute("Cutscene")
+            local grabbedBy = targetCharacter:GetAttribute("Grabbed")
+            local victimOf = targetCharacter:GetAttribute("Victim")
 
-        if targetCharacter:GetAttribute("Ignore")
-            or targetCharacter:GetAttribute("Invincible")
-            or targetCharacter:GetAttribute("Grabbing")
-            or not sameCutscene
-            or (grabbedBy and grabbedBy ~= character.Name)
-            or (victimOf and victimOf ~= character.Name) then
-            return false
+            if targetCharacter:GetAttribute("Ignore")
+                or targetCharacter:GetAttribute("Invincible")
+                or targetCharacter:GetAttribute("Grabbing")
+                or not sameCutscene
+                or (grabbedBy and grabbedBy ~= character.Name)
+                or (victimOf and victimOf ~= character.Name) then
+                return false
+            end
         end
 
         return not KillAuraConfig.IgnoreFriends or not isCachedFriend(player)
