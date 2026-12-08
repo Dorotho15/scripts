@@ -95,14 +95,47 @@ do
         return inst
     end
 
+    local _getId = getthreadidentity or getthreadcontext
+    local _setId = setthreadidentity or setthreadcontext
+    local function withPluginIdentity(fn)
+        if type(_getId) == "function" and type(_setId) == "function" then
+            local okId, oldId = pcall(_getId)
+            if okId and type(oldId) == "number" and oldId < 8 then
+                pcall(_setId, 8)
+                local ok, res = pcall(fn)
+                pcall(_setId, oldId)
+                return ok, res
+            end
+        end
+        return pcall(fn)
+    end
+
     local function tween(obj, duration, props, style, direction)
-        local info = TweenInfo.new(
-            duration or 0.16,
-            style or Enum.EasingStyle.Quad,
-            direction or Enum.EasingDirection.Out
-        )
-        local tw = TweenService:Create(obj, info, props)
-        tw:Play()
+        if not obj or not props then return nil end
+        local dur = duration or 0.16
+        local tw
+        local ok = withPluginIdentity(function()
+            if dur <= 0 then
+                for k, v in pairs(props) do
+                    obj[k] = v
+                end
+                return
+            end
+            local info = TweenInfo.new(
+                dur,
+                style or Enum.EasingStyle.Quad,
+                direction or Enum.EasingDirection.Out
+            )
+            tw = TweenService:Create(obj, info, props)
+            tw:Play()
+        end)
+        if not ok then
+            withPluginIdentity(function()
+                for k, v in pairs(props) do
+                    pcall(function() obj[k] = v end)
+                end
+            end)
+        end
         return tw
     end
 
@@ -195,15 +228,17 @@ do
     TechUI.KeybindFrame = KeybindFrame
 
     local function refreshKeybindHUD()
-        for _, entry in ipairs(TechUI.KeybindEntries) do
-            if entry.Label and entry.Label.Parent then
-                local keyStr = tostring(entry.Picker.Value or "None")
-                local active = entry.ParentToggle and entry.ParentToggle.Value
-                entry.Label.Text = string.format("[%s] %s", keyStr, entry.Title)
-                entry.Label.TextColor3 = active and TechUI.AccentColor or TechUI.Theme.TextMuted
-                entry.Label.Visible = keyStr ~= "None" and keyStr ~= ""
+        withPluginIdentity(function()
+            for _, entry in ipairs(TechUI.KeybindEntries) do
+                if entry.Label and entry.Label.Parent then
+                    local keyStr = tostring(entry.Picker.Value or "None")
+                    local active = entry.ParentToggle and entry.ParentToggle.Value
+                    entry.Label.Text = string.format("[%s] %s", keyStr, entry.Title)
+                    entry.Label.TextColor3 = active and TechUI.AccentColor or TechUI.Theme.TextMuted
+                    entry.Label.Visible = keyStr ~= "None" and keyStr ~= ""
+                end
             end
-        end
+        end)
     end
 
     -- Notification Stack
@@ -8357,6 +8392,10 @@ Library:OnUnload(function()
     end
 end)
 
+pcall(function()
+    local setId = setthreadidentity or setthreadcontext
+    if type(setId) == "function" then setId(8) end
+end)
 ThemeManager:SetLibrary(Library)
 SaveManager:SetLibrary(Library)
 SaveManager:IgnoreThemeSettings()
