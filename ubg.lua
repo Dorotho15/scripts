@@ -1497,6 +1497,27 @@ do
         return out
     end
 
+    local function sanitizeJsonValue(val, depth)
+        depth = depth or 0
+        if depth > 4 then return nil end
+        local tv = type(val)
+        if tv == "string" or tv == "number" or tv == "boolean" then
+            return val
+        elseif tv == "table" then
+            local out = {}
+            for k, v in pairs(val) do
+                if type(k) == "string" or type(k) == "number" then
+                    local sv = sanitizeJsonValue(v, depth + 1)
+                    if sv ~= nil then
+                        out[tostring(k)] = sv
+                    end
+                end
+            end
+            return out
+        end
+        return nil
+    end
+
     function TechSaveManager:Save(name)
         if not name or name == "" then return false end
         local data = { Toggles = {}, Options = {} }
@@ -1507,12 +1528,21 @@ do
         end
         for id, o in pairs(self._lib.Options) do
             if not self._ignore[id] and o.Value ~= nil then
-                data.Options[id] = o.Value
+                local safeVal = sanitizeJsonValue(o.Value)
+                if safeVal ~= nil then
+                    data.Options[id] = safeVal
+                end
             end
         end
         local ok = pcall(function()
             ensureFolder(self._folder)
-            writefile(self._folder .. "/" .. name .. ".json", HttpService:JSONEncode(data))
+            local encoded = HttpService:JSONEncode(data)
+            writefile(self._folder .. "/" .. name .. ".json", encoded)
+            -- Clean up legacy settings/ duplicate of the same name if present
+            local legacyPath = self._folder .. "/settings/" .. name .. ".json"
+            if isfile and delfile and isfile(legacyPath) then
+                pcall(delfile, legacyPath)
+            end
         end)
         return ok
     end
@@ -1580,6 +1610,38 @@ do
         return true
     end
 
+    function TechSaveManager:Delete(name)
+        if not name or name == "" then return false end
+        local deleted = false
+        local targets = {
+            self._folder .. "/" .. name .. ".json",
+            self._folder .. "/settings/" .. name .. ".json",
+        }
+        for _, p in ipairs(targets) do
+            pcall(function()
+                if isfile and delfile and isfile(p) then
+                    delfile(p)
+                    deleted = true
+                end
+            end)
+        end
+        pcall(function()
+            local autoCandidates = {
+                self._folder .. "/autoload.txt",
+                self._folder .. "/settings/autoload.txt",
+            }
+            for _, autoPath in ipairs(autoCandidates) do
+                if isfile and isfile(autoPath) then
+                    local cur = (readfile(autoPath):match("^%s*(.-)%s*$") or "")
+                    if cur == name and delfile then
+                        delfile(autoPath)
+                    end
+                end
+            end
+        end)
+        return deleted
+    end
+
     function TechSaveManager:LoadAutoloadConfig()
         pcall(function()
             local autoCandidates = {
@@ -1609,6 +1671,11 @@ do
             Values = self:GetConfigs(),
             Multi = false,
             Default = 1,
+            Callback = function(val)
+                if val and val ~= "" then
+                    nameInput:SetValue(tostring(val))
+                end
+            end,
         })
         group:AddButton("保存配置", function()
             local cfgName = (nameInput.Value ~= "" and nameInput.Value) or tostring(listDrop.Value)
@@ -1616,6 +1683,8 @@ do
                 listDrop:SetValues(self:GetConfigs())
                 listDrop:SetValue(cfgName)
                 TechUI:Notify("配置已保存: " .. cfgName, 2.5)
+            else
+                TechUI:Notify("配置保存失败，请检查文件权限", 3)
             end
         end)
         group:AddButton("加载配置", function()
@@ -1633,6 +1702,20 @@ do
                 writefile(self._folder .. "/autoload.txt", cfgName)
                 TechUI:Notify("已设为默认配置: " .. cfgName, 2.5)
             end)
+        end)
+        group:AddButton("删除配置", function()
+            local cfgName = tostring(listDrop.Value)
+            if self:Delete(cfgName) then
+                local nextList = self:GetConfigs()
+                listDrop:SetValues(nextList)
+                if nextList[1] then
+                    listDrop:SetValue(nextList[1])
+                    nameInput:SetValue(nextList[1])
+                end
+                TechUI:Notify("配置已删除: " .. cfgName, 2.5)
+            else
+                TechUI:Notify("未找到可删除的配置: " .. cfgName, 2.5)
+            end
         end)
         group:AddButton("刷新配置列表", function()
             listDrop:SetValues(self:GetConfigs())
