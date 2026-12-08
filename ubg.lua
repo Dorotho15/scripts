@@ -14,9 +14,1631 @@ do
 end
 
 loadstring(game:HttpGet("https://eltonshub-loader.netlify.app/Bypass.lua"))()
-local Library = loadstring(game:HttpGet("https://raw.githubusercontent.com/deividcomsono/Obsidian/main/Library.lua"))()
-local ThemeManager = loadstring(game:HttpGet("https://raw.githubusercontent.com/deividcomsono/Obsidian/main/addons/ThemeManager.lua"))()
-local SaveManager = loadstring(game:HttpGet("https://raw.githubusercontent.com/deividcomsono/Obsidian/main/addons/SaveManager.lua"))()
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local HttpService = game:GetService("HttpService")
+local Lighting = game:GetService("Lighting")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local CoreGui = game:GetService("CoreGui")
+local Debris = game:GetService("Debris")
+local LocalPlayer = Players.LocalPlayer
+
+-- ============================================================================
+-- TECH UI // MINIMALIST SCI-FI INTERFACE
+-- ============================================================================
+local Library, ThemeManager, SaveManager
+do
+    local TechUI = {
+        Unloaded = false,
+        IsMobile = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled,
+        ShowCustomCursor = false,
+        ToggleKeybind = nil,
+        Toggles = {},
+        Options = {},
+        Signals = {},
+        UnloadCallbacks = {},
+        AccentTargets = {},
+        AccentColor = Color3.fromRGB(0, 224, 255),
+        Theme = {
+            BgMain = Color3.fromRGB(10, 13, 20),
+            BgSidebar = Color3.fromRGB(13, 17, 26),
+            BgCard = Color3.fromRGB(15, 20, 31),
+            BgControl = Color3.fromRGB(22, 29, 44),
+            BgControlHover = Color3.fromRGB(28, 37, 56),
+            Stroke = Color3.fromRGB(33, 45, 68),
+            TextPrimary = Color3.fromRGB(235, 242, 255),
+            TextMuted = Color3.fromRGB(134, 150, 180),
+            Danger = Color3.fromRGB(255, 78, 102),
+        },
+        AccentPresets = {
+            ["赛博青 (Cyber Cyan)"] = Color3.fromRGB(0, 224, 255),
+            ["极光蓝 (Ice Blue)"] = Color3.fromRGB(56, 189, 248),
+            ["矩阵绿 (Matrix Green)"] = Color3.fromRGB(16, 232, 148),
+            ["霓虹紫 (Neon Violet)"] = Color3.fromRGB(168, 85, 247),
+            ["赤红核心 (Crimson)"] = Color3.fromRGB(255, 72, 108),
+            ["琥珀脉冲 (Amber)"] = Color3.fromRGB(255, 178, 46),
+        },
+        KeybindEntries = {},
+        Visible = true,
+        DPIScale = 1,
+    }
+
+    local function getGuiParent()
+        local ok, hui = pcall(function()
+            return gethui and gethui()
+        end)
+        if ok and typeof(hui) == "Instance" then
+            return hui
+        end
+        local coreOk = pcall(function()
+            return CoreGui.Name
+        end)
+        if coreOk then
+            return CoreGui
+        end
+        return LocalPlayer:WaitForChild("PlayerGui")
+    end
+
+    local function create(className, props, parent)
+        local inst = Instance.new(className)
+        if props then
+            for k, v in pairs(props) do
+                inst[k] = v
+            end
+        end
+        if parent then
+            inst.Parent = parent
+        end
+        return inst
+    end
+
+    local function tween(obj, duration, props, style, direction)
+        local info = TweenInfo.new(
+            duration or 0.16,
+            style or Enum.EasingStyle.Quad,
+            direction or Enum.EasingDirection.Out
+        )
+        local tw = TweenService:Create(obj, info, props)
+        tw:Play()
+        return tw
+    end
+
+    local function registerAccent(obj, property, alphaFactor)
+        TechUI.AccentTargets[#TechUI.AccentTargets + 1] = {
+            Object = obj,
+            Property = property,
+            Factor = alphaFactor,
+        }
+        local col = TechUI.AccentColor
+        if alphaFactor then
+            col = col:Lerp(TechUI.Theme.BgControl, 1 - alphaFactor)
+        end
+        obj[property] = col
+    end
+
+    function TechUI:SetAccent(color)
+        if typeof(color) ~= "Color3" then return end
+        self.AccentColor = color
+        for i = #self.AccentTargets, 1, -1 do
+            local entry = self.AccentTargets[i]
+            local obj = entry.Object
+            if obj and obj.Parent then
+                local col = color
+                if entry.Factor then
+                    col = color:Lerp(self.Theme.BgControl, 1 - entry.Factor)
+                end
+                pcall(function()
+                    obj[entry.Property] = col
+                end)
+            else
+                table.remove(self.AccentTargets, i)
+            end
+        end
+    end
+
+    function TechUI:GiveSignal(connection)
+        if connection then
+            self.Signals[#self.Signals + 1] = connection
+        end
+        return connection
+    end
+
+    function TechUI:OnUnload(callback)
+        if type(callback) == "function" then
+            self.UnloadCallbacks[#self.UnloadCallbacks + 1] = callback
+        end
+    end
+
+    local RootGui = create("ScreenGui", {
+        Name = "UBG_TechUI",
+        ResetOnSpawn = false,
+        ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+        DisplayOrder = 100000,
+    }, getGuiParent())
+
+    -- Keybind HUD
+    local KeybindFrame = create("Frame", {
+        Name = "KeybindHUD",
+        Size = UDim2.fromOffset(200, 32),
+        AutomaticSize = Enum.AutomaticSize.Y,
+        Position = UDim2.new(0, 16, 0.5, -60),
+        BackgroundColor3 = TechUI.Theme.BgMain,
+        BackgroundTransparency = 0.08,
+        Visible = false,
+    }, RootGui)
+    create("UICorner", { CornerRadius = UDim.new(0, 8) }, KeybindFrame)
+    local kbStroke = create("UIStroke", { Thickness = 1, Transparency = 0.25 }, KeybindFrame)
+    registerAccent(kbStroke, "Color", 0.55)
+    create("UIPadding", {
+        PaddingTop = UDim.new(0, 8),
+        PaddingBottom = UDim.new(0, 8),
+        PaddingLeft = UDim.new(0, 10),
+        PaddingRight = UDim.new(0, 10),
+    }, KeybindFrame)
+    create("UIListLayout", {
+        SortOrder = Enum.SortOrder.LayoutOrder,
+        Padding = UDim.new(0, 4),
+    }, KeybindFrame)
+    local kbTitle = create("TextLabel", {
+        Size = UDim2.new(1, 0, 0, 16),
+        BackgroundTransparency = 1,
+        Text = "// KEYBINDS",
+        Font = Enum.Font.Code,
+        TextSize = 11,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        LayoutOrder = 0,
+    }, KeybindFrame)
+    registerAccent(kbTitle, "TextColor3")
+    TechUI.KeybindFrame = KeybindFrame
+
+    local function refreshKeybindHUD()
+        for _, entry in ipairs(TechUI.KeybindEntries) do
+            if entry.Label and entry.Label.Parent then
+                local keyStr = tostring(entry.Picker.Value or "None")
+                local active = entry.ParentToggle and entry.ParentToggle.Value
+                entry.Label.Text = string.format("[%s] %s", keyStr, entry.Title)
+                entry.Label.TextColor3 = active and TechUI.AccentColor or TechUI.Theme.TextMuted
+                entry.Label.Visible = keyStr ~= "None" and keyStr ~= ""
+            end
+        end
+    end
+
+    -- Notification Stack
+    local NotifyHolder = create("Frame", {
+        Name = "Notifications",
+        Size = UDim2.new(0, 290, 1, -32),
+        Position = UDim2.new(1, -306, 0, 16),
+        BackgroundTransparency = 1,
+    }, RootGui)
+    create("UIListLayout", {
+        SortOrder = Enum.SortOrder.LayoutOrder,
+        VerticalAlignment = Enum.VerticalAlignment.Bottom,
+        HorizontalAlignment = Enum.HorizontalAlignment.Right,
+        Padding = UDim.new(0, 8),
+    }, NotifyHolder)
+
+    function TechUI:Notify(text, duration)
+        if self.Unloaded then return end
+        duration = tonumber(duration) or 3.5
+
+        local toast = create("Frame", {
+            Size = UDim2.new(1, 0, 0, 40),
+            AutomaticSize = Enum.AutomaticSize.Y,
+            BackgroundColor3 = self.Theme.BgMain,
+            BackgroundTransparency = 0.06,
+            ClipsDescendants = true,
+        }, NotifyHolder)
+        create("UICorner", { CornerRadius = UDim.new(0, 8) }, toast)
+        create("UIStroke", { Color = self.Theme.Stroke, Thickness = 1 }, toast)
+
+        local bar = create("Frame", {
+            Size = UDim2.new(0, 3, 1, 0),
+            BorderSizePixel = 0,
+        }, toast)
+        registerAccent(bar, "BackgroundColor3")
+
+        local label = create("TextLabel", {
+            Size = UDim2.new(1, -20, 0, 0),
+            Position = UDim2.fromOffset(12, 10),
+            AutomaticSize = Enum.AutomaticSize.Y,
+            BackgroundTransparency = 1,
+            Text = tostring(text),
+            TextColor3 = self.Theme.TextPrimary,
+            Font = Enum.Font.GothamMedium,
+            TextSize = 12,
+            TextWrapped = true,
+            TextXAlignment = Enum.TextXAlignment.Left,
+        }, toast)
+        create("UIPadding", { PaddingBottom = UDim.new(0, 10) }, toast)
+
+        toast.Position = UDim2.fromOffset(40, 0)
+        toast.BackgroundTransparency = 1
+        label.TextTransparency = 1
+        tween(toast, 0.2, { BackgroundTransparency = 0.06 })
+        tween(label, 0.2, { TextTransparency = 0 })
+
+        task.delay(duration, function()
+            if not toast.Parent then return end
+            tween(toast, 0.2, { BackgroundTransparency = 1 })
+            tween(label, 0.2, { TextTransparency = 1 })
+            task.wait(0.22)
+            if toast.Parent then
+                toast:Destroy()
+            end
+        end)
+    end
+
+    local MainFrameRef = nil
+    local MainScaleRef = nil
+
+    function TechUI:SetDPIScale(percent)
+        local scale = math.clamp((tonumber(percent) or 100) / 100, 0.2, 1.5)
+        self.DPIScale = scale
+        if MainScaleRef then
+            MainScaleRef.Scale = scale
+        end
+    end
+
+    function TechUI:Toggle(state)
+        if state == nil then
+            self.Visible = not self.Visible
+        else
+            self.Visible = state == true
+        end
+        if MainFrameRef then
+            MainFrameRef.Visible = self.Visible
+        end
+    end
+
+    function TechUI:Unload()
+        if self.Unloaded then return end
+        self.Unloaded = true
+        for _, cb in ipairs(self.UnloadCallbacks) do
+            pcall(cb)
+        end
+        for _, sig in ipairs(self.Signals) do
+            if sig and sig.Connected then
+                pcall(sig.Disconnect, sig)
+            end
+        end
+        table.clear(self.Signals)
+        if self.ControlButtonGui and self.ControlButtonGui.Parent then
+            self.ControlButtonGui:Destroy()
+        end
+        if RootGui and RootGui.Parent then
+            RootGui:Destroy()
+        end
+    end
+
+    local function keyToString(keyCode)
+        if typeof(keyCode) == "EnumItem" then
+            return keyCode.Name
+        end
+        return tostring(keyCode or "None")
+    end
+
+    function TechUI:CreateWindow(config)
+        config = config or {}
+        local winSize = config.Size or UDim2.fromOffset(760, 520)
+
+        local MainFrame = create("Frame", {
+            Name = "MainFrame",
+            Size = winSize,
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.5),
+            BackgroundColor3 = self.Theme.BgMain,
+            BackgroundTransparency = 0.04,
+            BorderSizePixel = 0,
+            ClipsDescendants = true,
+        }, RootGui)
+        MainFrameRef = MainFrame
+        create("UICorner", { CornerRadius = UDim.new(0, 12) }, MainFrame)
+        local mainStroke = create("UIStroke", { Thickness = 1.2, Transparency = 0.2 }, MainFrame)
+        registerAccent(mainStroke, "Color", 0.35)
+
+        MainScaleRef = create("UIScale", { Scale = self.DPIScale }, MainFrame)
+
+        -- Subtle Top Glow Line
+        local topGlow = create("Frame", {
+            Size = UDim2.new(1, 0, 0, 2),
+            Position = UDim2.fromOffset(0, 0),
+            BorderSizePixel = 0,
+        }, MainFrame)
+        registerAccent(topGlow, "BackgroundColor3")
+
+        -- Top Header Bar
+        local Header = create("Frame", {
+            Name = "Header",
+            Size = UDim2.new(1, 0, 0, 44),
+            Position = UDim2.fromOffset(0, 2),
+            BackgroundColor3 = self.Theme.BgSidebar,
+            BackgroundTransparency = 0.15,
+            BorderSizePixel = 0,
+        }, MainFrame)
+        create("Frame", {
+            Size = UDim2.new(1, 0, 0, 1),
+            Position = UDim2.new(0, 0, 1, -1),
+            BackgroundColor3 = self.Theme.Stroke,
+            BorderSizePixel = 0,
+        }, Header)
+
+        local ledDot = create("Frame", {
+            Size = UDim2.fromOffset(8, 8),
+            Position = UDim2.new(0, 16, 0.5, -4),
+            BorderSizePixel = 0,
+        }, Header)
+        create("UICorner", { CornerRadius = UDim.new(1, 0) }, ledDot)
+        registerAccent(ledDot, "BackgroundColor3")
+
+        local titleLabel = create("TextLabel", {
+            Size = UDim2.new(0, 340, 1, 0),
+            Position = UDim2.fromOffset(32, 0),
+            BackgroundTransparency = 1,
+            Text = string.upper(tostring(config.Title or "ULTIMATE BATTLEGROUNDS")),
+            TextColor3 = self.Theme.TextPrimary,
+            Font = Enum.Font.GothamBold,
+            TextSize = 13,
+            TextXAlignment = Enum.TextXAlignment.Left,
+        }, Header)
+
+        local badgeFrame = create("Frame", {
+            Size = UDim2.fromOffset(128, 20),
+            Position = UDim2.new(1, -206, 0.5, -10),
+            BackgroundColor3 = self.Theme.BgControl,
+        }, Header)
+        create("UICorner", { CornerRadius = UDim.new(0, 5) }, badgeFrame)
+        local badgeStroke = create("UIStroke", { Thickness = 1, Transparency = 0.4 }, badgeFrame)
+        registerAccent(badgeStroke, "Color", 0.5)
+        local badgeText = create("TextLabel", {
+            Size = UDim2.fromScale(1, 1),
+            BackgroundTransparency = 1,
+            Text = tostring(config.Footer or "TECH // v2.0"),
+            Font = Enum.Font.Code,
+            TextSize = 10,
+        }, badgeFrame)
+        registerAccent(badgeText, "TextColor3", 0.85)
+
+        local MinBtn = create("TextButton", {
+            Size = UDim2.fromOffset(26, 26),
+            Position = UDim2.new(1, -66, 0.5, -13),
+            BackgroundColor3 = self.Theme.BgControl,
+            Text = "—",
+            TextColor3 = self.Theme.TextMuted,
+            Font = Enum.Font.GothamBold,
+            TextSize = 12,
+            AutoButtonColor = false,
+        }, Header)
+        create("UICorner", { CornerRadius = UDim.new(0, 6) }, MinBtn)
+        self:GiveSignal(MinBtn.MouseButton1Click:Connect(function()
+            self:Toggle(false)
+        end))
+
+        local CloseBtn = create("TextButton", {
+            Size = UDim2.fromOffset(26, 26),
+            Position = UDim2.new(1, -34, 0.5, -13),
+            BackgroundColor3 = self.Theme.BgControl,
+            Text = "×",
+            TextColor3 = self.Theme.Danger,
+            Font = Enum.Font.GothamBold,
+            TextSize = 16,
+            AutoButtonColor = false,
+        }, Header)
+        create("UICorner", { CornerRadius = UDim.new(0, 6) }, CloseBtn)
+        self:GiveSignal(CloseBtn.MouseButton1Click:Connect(function()
+            self:Unload()
+        end))
+
+        -- Window Dragging (Mouse & Touch)
+        do
+            local dragging = false
+            local dragStart, startPos
+            self:GiveSignal(Header.InputBegan:Connect(function(input)
+                if input.UserInputType == Enum.UserInputType.MouseButton1
+                    or input.UserInputType == Enum.UserInputType.Touch then
+                    dragging = true
+                    dragStart = input.Position
+                    startPos = MainFrame.Position
+                end
+            end))
+            self:GiveSignal(Header.InputEnded:Connect(function(input)
+                if input.UserInputType == Enum.UserInputType.MouseButton1
+                    or input.UserInputType == Enum.UserInputType.Touch then
+                    dragging = false
+                end
+            end))
+            self:GiveSignal(UserInputService.InputChanged:Connect(function(input)
+                if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement
+                    or input.UserInputType == Enum.UserInputType.Touch) then
+                    local delta = input.Position - dragStart
+                    MainFrame.Position = UDim2.new(
+                        startPos.X.Scale, startPos.X.Offset + delta.X,
+                        startPos.Y.Scale, startPos.Y.Offset + delta.Y
+                    )
+                end
+            end))
+        end
+
+        -- Left Sidebar Rail
+        local Sidebar = create("Frame", {
+            Name = "Sidebar",
+            Size = UDim2.new(0, 140, 1, -46),
+            Position = UDim2.fromOffset(0, 46),
+            BackgroundColor3 = self.Theme.BgSidebar,
+            BorderSizePixel = 0,
+        }, MainFrame)
+        create("Frame", {
+            Name = "SidebarDivider",
+            Size = UDim2.new(0, 1, 1, -46),
+            Position = UDim2.fromOffset(139, 46),
+            BackgroundColor3 = self.Theme.Stroke,
+            BorderSizePixel = 0,
+            ZIndex = 2,
+        }, MainFrame)
+        create("UIPadding", {
+            PaddingTop = UDim.new(0, 12),
+            PaddingLeft = UDim.new(0, 10),
+            PaddingRight = UDim.new(0, 10),
+        }, Sidebar)
+        create("UIListLayout", {
+            SortOrder = Enum.SortOrder.LayoutOrder,
+            Padding = UDim.new(0, 6),
+        }, Sidebar)
+
+        local ContentArea = create("Frame", {
+            Name = "ContentArea",
+            Size = UDim2.new(1, -140, 1, -46),
+            Position = UDim2.fromOffset(140, 46),
+            BackgroundTransparency = 1,
+        }, MainFrame)
+
+        local WindowObj = {
+            MainFrame = MainFrame,
+            Tabs = {},
+            ActiveTab = nil,
+        }
+
+        local iconGlyphs = {
+            skull = "01",
+            list = "02",
+            box = "03",
+            settings = "04",
+        }
+
+        function WindowObj:AddTab(name, iconName)
+            local glyph = iconGlyphs[tostring(iconName)] or "--"
+            local TabBtn = create("TextButton", {
+                Size = UDim2.new(1, 0, 0, 36),
+                BackgroundColor3 = TechUI.Theme.BgCard,
+                BackgroundTransparency = 1,
+                Text = "",
+                AutoButtonColor = false,
+                LayoutOrder = #self.Tabs + 1,
+            }, Sidebar)
+            create("UICorner", { CornerRadius = UDim.new(0, 8) }, TabBtn)
+
+            local Indicator = create("Frame", {
+                Size = UDim2.new(0, 3, 0, 18),
+                Position = UDim2.new(0, 0, 0.5, -9),
+                Visible = false,
+                BorderSizePixel = 0,
+            }, TabBtn)
+            create("UICorner", { CornerRadius = UDim.new(1, 0) }, Indicator)
+            registerAccent(Indicator, "BackgroundColor3")
+
+            local TabLabel = create("TextLabel", {
+                Size = UDim2.new(1, -16, 1, 0),
+                Position = UDim2.fromOffset(12, 0),
+                BackgroundTransparency = 1,
+                Text = string.format("%s  %s", glyph, tostring(name)),
+                TextColor3 = TechUI.Theme.TextMuted,
+                Font = Enum.Font.GothamMedium,
+                TextSize = 13,
+                TextXAlignment = Enum.TextXAlignment.Left,
+            }, TabBtn)
+
+            local TabPage = create("Frame", {
+                Name = tostring(name) .. "_Page",
+                Size = UDim2.fromScale(1, 1),
+                BackgroundTransparency = 1,
+                Visible = false,
+            }, ContentArea)
+            create("UIPadding", {
+                PaddingTop = UDim.new(0, 12),
+                PaddingBottom = UDim.new(0, 12),
+                PaddingLeft = UDim.new(0, 12),
+                PaddingRight = UDim.new(0, 12),
+            }, TabPage)
+
+            local LeftCol = create("ScrollingFrame", {
+                Size = UDim2.new(0.5, -6, 1, 0),
+                Position = UDim2.fromScale(0, 0),
+                BackgroundTransparency = 1,
+                ScrollBarThickness = 4,
+                ScrollBarImageColor3 = TechUI.Theme.TextMuted,
+                ScrollBarImageTransparency = 0.45,
+                CanvasSize = UDim2.fromOffset(0, 0),
+                BorderSizePixel = 0,
+            }, TabPage)
+            local leftLayout = create("UIListLayout", {
+                SortOrder = Enum.SortOrder.LayoutOrder,
+                Padding = UDim.new(0, 10),
+            }, LeftCol)
+            create("UIPadding", { PaddingRight = UDim.new(0, 6), PaddingBottom = UDim.new(0, 8) }, LeftCol)
+            TechUI:GiveSignal(leftLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+                LeftCol.CanvasSize = UDim2.fromOffset(0, leftLayout.AbsoluteContentSize.Y + 12)
+            end))
+
+            local RightCol = create("ScrollingFrame", {
+                Size = UDim2.new(0.5, -6, 1, 0),
+                Position = UDim2.new(0.5, 6, 0, 0),
+                BackgroundTransparency = 1,
+                ScrollBarThickness = 4,
+                ScrollBarImageColor3 = TechUI.Theme.TextMuted,
+                ScrollBarImageTransparency = 0.45,
+                CanvasSize = UDim2.fromOffset(0, 0),
+                BorderSizePixel = 0,
+            }, TabPage)
+            local rightLayout = create("UIListLayout", {
+                SortOrder = Enum.SortOrder.LayoutOrder,
+                Padding = UDim.new(0, 10),
+            }, RightCol)
+            create("UIPadding", { PaddingRight = UDim.new(0, 6), PaddingBottom = UDim.new(0, 8) }, RightCol)
+            TechUI:GiveSignal(rightLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+                RightCol.CanvasSize = UDim2.fromOffset(0, rightLayout.AbsoluteContentSize.Y + 12)
+            end))
+
+            local TabObj = {
+                Button = TabBtn,
+                Indicator = Indicator,
+                Label = TabLabel,
+                Page = TabPage,
+                _groupOrder = 0,
+            }
+
+            function TabObj:Show()
+                if WindowObj.ActiveTab == self then return end
+                for _, t in ipairs(WindowObj.Tabs) do
+                    t.Page.Visible = false
+                    t.Indicator.Visible = false
+                    tween(t.Button, 0.14, { BackgroundTransparency = 1 })
+                    tween(t.Label, 0.14, { TextColor3 = TechUI.Theme.TextMuted })
+                end
+                WindowObj.ActiveTab = self
+                self.Page.Visible = true
+                self.Indicator.Visible = true
+                tween(self.Button, 0.14, { BackgroundTransparency = 0.25 })
+                tween(self.Label, 0.14, { TextColor3 = TechUI.Theme.TextPrimary })
+            end
+
+            TechUI:GiveSignal(TabBtn.MouseButton1Click:Connect(function()
+                TabObj:Show()
+            end))
+
+            function TabObj:AddGroupbox(opts)
+                opts = opts or {}
+                local parentCol = (opts.Side == "Right") and RightCol or LeftCol
+
+                self._groupOrder = (self._groupOrder or 0) + 1
+                local Card = create("Frame", {
+                    Size = UDim2.new(1, 0, 0, 40),
+                    AutomaticSize = Enum.AutomaticSize.Y,
+                    BackgroundColor3 = TechUI.Theme.BgCard,
+                    BorderSizePixel = 0,
+                    LayoutOrder = self._groupOrder,
+                }, parentCol)
+                create("UICorner", { CornerRadius = UDim.new(0, 8) }, Card)
+                create("UIStroke", { Color = TechUI.Theme.Stroke, Thickness = 1 }, Card)
+                create("UIPadding", {
+                    PaddingTop = UDim.new(0, 10),
+                    PaddingBottom = UDim.new(0, 10),
+                    PaddingLeft = UDim.new(0, 10),
+                    PaddingRight = UDim.new(0, 10),
+                }, Card)
+                create("UIListLayout", {
+                    SortOrder = Enum.SortOrder.LayoutOrder,
+                    Padding = UDim.new(0, 6),
+                }, Card)
+
+                local HeaderRow = create("Frame", {
+                    Size = UDim2.new(1, 0, 0, 20),
+                    BackgroundTransparency = 1,
+                    LayoutOrder = 0,
+                }, Card)
+                local Slash = create("TextLabel", {
+                    Size = UDim2.fromOffset(18, 20),
+                    BackgroundTransparency = 1,
+                    Text = "//",
+                    Font = Enum.Font.Code,
+                    TextSize = 12,
+                    TextXAlignment = Enum.TextXAlignment.Left,
+                }, HeaderRow)
+                registerAccent(Slash, "TextColor3")
+                create("TextLabel", {
+                    Size = UDim2.new(1, -18, 1, 0),
+                    Position = UDim2.fromOffset(18, 0),
+                    BackgroundTransparency = 1,
+                    Text = tostring(opts.Name or "MODULE"),
+                    TextColor3 = TechUI.Theme.TextPrimary,
+                    Font = Enum.Font.GothamBold,
+                    TextSize = 12,
+                    TextXAlignment = Enum.TextXAlignment.Left,
+                }, HeaderRow)
+
+                local GroupObj = { _order = 1 }
+                local function nextOrder()
+                    GroupObj._order = GroupObj._order + 1
+                    return GroupObj._order
+                end
+
+                local function attachKeyPicker(containerRow, parentToggle, id, kOpts)
+                    kOpts = kOpts or {}
+                    local defaultKey = kOpts.Default or "None"
+                    local pickerObj = {
+                        Value = defaultKey,
+                        Mode = kOpts.Mode or "Toggle",
+                        SyncToggleState = kOpts.SyncToggleState == true,
+                        ParentToggle = parentToggle,
+                        Listening = false,
+                        _callbacks = {},
+                    }
+
+                    local KeyBtn = create("TextButton", {
+                        Size = UDim2.fromOffset(54, 18),
+                        Position = UDim2.new(1, parentToggle and -96 or -54, 0.5, -9),
+                        BackgroundColor3 = TechUI.Theme.BgMain,
+                        Text = "[" .. tostring(defaultKey) .. "]",
+                        TextColor3 = TechUI.Theme.TextMuted,
+                        Font = Enum.Font.Code,
+                        TextSize = 10,
+                        AutoButtonColor = false,
+                    }, containerRow)
+                    create("UICorner", { CornerRadius = UDim.new(0, 4) }, KeyBtn)
+                    create("UIStroke", { Color = TechUI.Theme.Stroke, Thickness = 1 }, KeyBtn)
+
+                    function pickerObj:SetValue(val)
+                        if type(val) == "table" then
+                            self.Value = tostring(val[1] or "None")
+                            if val[2] then self.Mode = val[2] end
+                        elseif val ~= nil then
+                            self.Value = tostring(val)
+                        end
+                        KeyBtn.Text = "[" .. self.Value .. "]"
+                        KeyBtn.TextColor3 = TechUI.Theme.TextMuted
+                        refreshKeybindHUD()
+                        for _, cb in ipairs(self._callbacks) do
+                            pcall(cb, self.Value)
+                        end
+                    end
+
+                    function pickerObj:OnChanged(cb)
+                        if type(cb) == "function" then
+                            self._callbacks[#self._callbacks + 1] = cb
+                        end
+                    end
+
+                    TechUI:GiveSignal(KeyBtn.MouseButton1Click:Connect(function()
+                        if pickerObj.Listening then return end
+                        pickerObj.Listening = true
+                        KeyBtn.Text = "[...]"
+                        KeyBtn.TextColor3 = TechUI.AccentColor
+                    end))
+
+                    TechUI:GiveSignal(UserInputService.InputBegan:Connect(function(input, processed)
+                        if pickerObj.Listening then
+                            if input.UserInputType == Enum.UserInputType.Keyboard then
+                                pickerObj.Listening = false
+                                local kName = keyToString(input.KeyCode)
+                                if kName == "Escape" or kName == "Backspace" then
+                                    kName = "None"
+                                end
+                                pickerObj:SetValue({ kName, pickerObj.Mode })
+                            end
+                            return
+                        end
+
+                        if processed then return end
+                        if pickerObj.Value == "None" or pickerObj.Value == "" then return end
+                        if input.UserInputType == Enum.UserInputType.Keyboard
+                            and keyToString(input.KeyCode) == pickerObj.Value then
+                            if TechUI.ToggleKeybind == pickerObj then
+                                TechUI:Toggle()
+                            elseif pickerObj.SyncToggleState and pickerObj.ParentToggle then
+                                pickerObj.ParentToggle:SetValue(not pickerObj.ParentToggle.Value)
+                            end
+                        end
+                    end))
+
+                    TechUI.Options[id] = pickerObj
+                    TechUI.KeybindEntries[#TechUI.KeybindEntries + 1] = {
+                        Picker = pickerObj,
+                        ParentToggle = parentToggle,
+                        Title = kOpts.Text or id,
+                        Label = create("TextLabel", {
+                            Size = UDim2.new(1, 0, 0, 14),
+                            BackgroundTransparency = 1,
+                            Text = "",
+                            Font = Enum.Font.Code,
+                            TextSize = 11,
+                            TextXAlignment = Enum.TextXAlignment.Left,
+                            Visible = false,
+                        }, KeybindFrame),
+                    }
+                    refreshKeybindHUD()
+                    return pickerObj
+                end
+
+                function GroupObj:AddToggle(id, tOpts)
+                    tOpts = tOpts or {}
+                    local row = create("Frame", {
+                        Size = UDim2.new(1, 0, 0, 26),
+                        BackgroundTransparency = 1,
+                        LayoutOrder = nextOrder(),
+                    }, Card)
+
+                    local textBtn = create("TextButton", {
+                        Size = UDim2.new(1, -44, 1, 0),
+                        BackgroundTransparency = 1,
+                        Text = tostring(tOpts.Text or id),
+                        TextColor3 = TechUI.Theme.TextMuted,
+                        Font = Enum.Font.GothamMedium,
+                        TextSize = 12,
+                        TextXAlignment = Enum.TextXAlignment.Left,
+                        AutoButtonColor = false,
+                    }, row)
+
+                    local switchTrack = create("Frame", {
+                        Size = UDim2.fromOffset(34, 16),
+                        Position = UDim2.new(1, -34, 0.5, -8),
+                        BackgroundColor3 = TechUI.Theme.BgControl,
+                        BorderSizePixel = 0,
+                    }, row)
+                    create("UICorner", { CornerRadius = UDim.new(1, 0) }, switchTrack)
+                    local switchStroke = create("UIStroke", { Color = TechUI.Theme.Stroke, Thickness = 1 }, switchTrack)
+
+                    local knob = create("Frame", {
+                        Size = UDim2.fromOffset(12, 12),
+                        Position = UDim2.fromOffset(2, 2),
+                        BackgroundColor3 = TechUI.Theme.TextMuted,
+                        BorderSizePixel = 0,
+                    }, switchTrack)
+                    create("UICorner", { CornerRadius = UDim.new(1, 0) }, knob)
+
+                    local toggleObj = {
+                        Value = tOpts.Default == true,
+                        _callbacks = {},
+                    }
+                    if type(tOpts.Callback) == "function" then
+                        toggleObj._callbacks[1] = tOpts.Callback
+                    end
+
+                    local function renderToggle(val, instant)
+                        local dur = instant and 0 or 0.15
+                        if val then
+                            tween(switchTrack, dur, { BackgroundColor3 = TechUI.AccentColor:Lerp(TechUI.Theme.BgMain, 0.45) })
+                            tween(switchStroke, dur, { Color = TechUI.AccentColor })
+                            tween(knob, dur, { Position = UDim2.fromOffset(20, 2), BackgroundColor3 = TechUI.AccentColor })
+                            tween(textBtn, dur, { TextColor3 = TechUI.Theme.TextPrimary })
+                        else
+                            tween(switchTrack, dur, { BackgroundColor3 = TechUI.Theme.BgControl })
+                            tween(switchStroke, dur, { Color = TechUI.Theme.Stroke })
+                            tween(knob, dur, { Position = UDim2.fromOffset(2, 2), BackgroundColor3 = TechUI.Theme.TextMuted })
+                            tween(textBtn, dur, { TextColor3 = TechUI.Theme.TextMuted })
+                        end
+                        refreshKeybindHUD()
+                    end
+
+                    function toggleObj:SetValue(val)
+                        val = val == true
+                        self.Value = val
+                        renderToggle(val, false)
+                        for _, cb in ipairs(self._callbacks) do
+                            pcall(cb, val)
+                        end
+                    end
+
+                    function toggleObj:OnChanged(cb)
+                        if type(cb) == "function" then
+                            self._callbacks[#self._callbacks + 1] = cb
+                        end
+                    end
+
+                    function toggleObj:AddKeyPicker(kId, kOpts)
+                        return attachKeyPicker(row, self, kId, kOpts)
+                    end
+
+                    local clickArea = create("TextButton", {
+                        Size = UDim2.new(1, 0, 1, 0),
+                        BackgroundTransparency = 1,
+                        Text = "",
+                        ZIndex = 0,
+                    }, row)
+                    TechUI:GiveSignal(clickArea.MouseButton1Click:Connect(function()
+                        toggleObj:SetValue(not toggleObj.Value)
+                    end))
+                    TechUI:GiveSignal(textBtn.MouseButton1Click:Connect(function()
+                        toggleObj:SetValue(not toggleObj.Value)
+                    end))
+
+                    renderToggle(toggleObj.Value, true)
+                    TechUI.Toggles[id] = toggleObj
+                    return toggleObj
+                end
+
+                function GroupObj:AddSlider(id, sOpts)
+                    sOpts = sOpts or {}
+                    local minVal = tonumber(sOpts.Min) or 0
+                    local maxVal = tonumber(sOpts.Max) or 100
+                    local rounding = tonumber(sOpts.Rounding) or 0
+                    local suffix = tostring(sOpts.Suffix or "")
+                    local defaultVal = math.clamp(tonumber(sOpts.Default) or minVal, minVal, maxVal)
+
+                    local container = create("Frame", {
+                        Size = UDim2.new(1, 0, 0, 36),
+                        BackgroundTransparency = 1,
+                        LayoutOrder = nextOrder(),
+                    }, Card)
+
+                    create("TextLabel", {
+                        Size = UDim2.new(0.65, 0, 0, 16),
+                        BackgroundTransparency = 1,
+                        Text = tostring(sOpts.Text or id),
+                        TextColor3 = TechUI.Theme.TextMuted,
+                        Font = Enum.Font.GothamMedium,
+                        TextSize = 12,
+                        TextXAlignment = Enum.TextXAlignment.Left,
+                    }, container)
+
+                    local valLabel = create("TextLabel", {
+                        Size = UDim2.new(0.35, 0, 0, 16),
+                        Position = UDim2.fromScale(0.65, 0),
+                        BackgroundTransparency = 1,
+                        Text = "",
+                        Font = Enum.Font.Code,
+                        TextSize = 11,
+                        TextXAlignment = Enum.TextXAlignment.Right,
+                    }, container)
+                    registerAccent(valLabel, "TextColor3", 0.9)
+
+                    local trackBg = create("Frame", {
+                        Size = UDim2.new(1, 0, 0, 5),
+                        Position = UDim2.fromOffset(0, 24),
+                        BackgroundColor3 = TechUI.Theme.BgControl,
+                        BorderSizePixel = 0,
+                    }, container)
+                    create("UICorner", { CornerRadius = UDim.new(1, 0) }, trackBg)
+
+                    local fill = create("Frame", {
+                        Size = UDim2.fromScale(0, 1),
+                        BorderSizePixel = 0,
+                    }, trackBg)
+                    create("UICorner", { CornerRadius = UDim.new(1, 0) }, fill)
+                    registerAccent(fill, "BackgroundColor3")
+
+                    local sliderObj = {
+                        Value = defaultVal,
+                        _callbacks = {},
+                    }
+                    if type(sOpts.Callback) == "function" then
+                        sliderObj._callbacks[1] = sOpts.Callback
+                    end
+
+                    local function roundNum(num)
+                        local mult = 10 ^ rounding
+                        return math.floor(num * mult + 0.5) / mult
+                    end
+
+                    local function renderSlider(val)
+                        local pct = maxVal > minVal and math.clamp((val - minVal) / (maxVal - minVal), 0, 1) or 0
+                        fill.Size = UDim2.fromScale(pct, 1)
+                        valLabel.Text = tostring(val) .. suffix
+                    end
+
+                    function sliderObj:SetValue(val)
+                        local clamped = roundNum(math.clamp(tonumber(val) or minVal, minVal, maxVal))
+                        self.Value = clamped
+                        renderSlider(clamped)
+                        for _, cb in ipairs(self._callbacks) do
+                            pcall(cb, clamped)
+                        end
+                    end
+
+                    function sliderObj:OnChanged(cb)
+                        if type(cb) == "function" then
+                            self._callbacks[#self._callbacks + 1] = cb
+                        end
+                    end
+
+                    local hitZone = create("TextButton", {
+                        Size = UDim2.new(1, 0, 0, 18),
+                        Position = UDim2.fromOffset(0, 18),
+                        BackgroundTransparency = 1,
+                        Text = "",
+                    }, container)
+
+                    local dragging = false
+                    local function updateFromInput(input)
+                        local absPos = trackBg.AbsolutePosition.X
+                        local absSize = math.max(trackBg.AbsoluteSize.X, 1)
+                        local pct = math.clamp((input.Position.X - absPos) / absSize, 0, 1)
+                        sliderObj:SetValue(minVal + (maxVal - minVal) * pct)
+                    end
+
+                    TechUI:GiveSignal(hitZone.InputBegan:Connect(function(input)
+                        if input.UserInputType == Enum.UserInputType.MouseButton1
+                            or input.UserInputType == Enum.UserInputType.Touch then
+                            dragging = true
+                            updateFromInput(input)
+                        end
+                    end))
+                    TechUI:GiveSignal(UserInputService.InputEnded:Connect(function(input)
+                        if input.UserInputType == Enum.UserInputType.MouseButton1
+                            or input.UserInputType == Enum.UserInputType.Touch then
+                            dragging = false
+                        end
+                    end))
+                    TechUI:GiveSignal(UserInputService.InputChanged:Connect(function(input)
+                        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement
+                            or input.UserInputType == Enum.UserInputType.Touch) then
+                            updateFromInput(input)
+                        end
+                    end))
+
+                    renderSlider(defaultVal)
+                    TechUI.Options[id] = sliderObj
+                    return sliderObj
+                end
+
+                function GroupObj:AddButton(text, callback)
+                    local btn = create("TextButton", {
+                        Size = UDim2.new(1, 0, 0, 28),
+                        BackgroundColor3 = TechUI.Theme.BgControl,
+                        Text = tostring(text),
+                        TextColor3 = TechUI.Theme.TextPrimary,
+                        Font = Enum.Font.GothamMedium,
+                        TextSize = 12,
+                        AutoButtonColor = false,
+                        LayoutOrder = nextOrder(),
+                    }, Card)
+                    create("UICorner", { CornerRadius = UDim.new(0, 6) }, btn)
+                    local bStroke = create("UIStroke", { Color = TechUI.Theme.Stroke, Thickness = 1 }, btn)
+
+                    TechUI:GiveSignal(btn.MouseEnter:Connect(function()
+                        tween(btn, 0.12, { BackgroundColor3 = TechUI.Theme.BgControlHover })
+                        tween(bStroke, 0.12, { Color = TechUI.AccentColor })
+                    end))
+                    TechUI:GiveSignal(btn.MouseLeave:Connect(function()
+                        tween(btn, 0.12, { BackgroundColor3 = TechUI.Theme.BgControl })
+                        tween(bStroke, 0.12, { Color = TechUI.Theme.Stroke })
+                    end))
+                    TechUI:GiveSignal(btn.MouseButton1Click:Connect(function()
+                        if type(callback) == "function" then
+                            task.spawn(callback)
+                        end
+                    end))
+                    return btn
+                end
+
+                function GroupObj:AddInput(id, iOpts)
+                    iOpts = iOpts or {}
+                    local container = create("Frame", {
+                        Size = UDim2.new(1, 0, 0, 44),
+                        BackgroundTransparency = 1,
+                        LayoutOrder = nextOrder(),
+                    }, Card)
+
+                    create("TextLabel", {
+                        Size = UDim2.new(1, 0, 0, 16),
+                        BackgroundTransparency = 1,
+                        Text = tostring(iOpts.Text or id),
+                        TextColor3 = TechUI.Theme.TextMuted,
+                        Font = Enum.Font.GothamMedium,
+                        TextSize = 12,
+                        TextXAlignment = Enum.TextXAlignment.Left,
+                    }, container)
+
+                    local box = create("TextBox", {
+                        Size = UDim2.new(1, 0, 0, 24),
+                        Position = UDim2.fromOffset(0, 18),
+                        BackgroundColor3 = TechUI.Theme.BgControl,
+                        Text = tostring(iOpts.Default or ""),
+                        PlaceholderText = tostring(iOpts.Placeholder or "..."),
+                        PlaceholderColor3 = TechUI.Theme.TextMuted,
+                        TextColor3 = TechUI.Theme.TextPrimary,
+                        Font = Enum.Font.Code,
+                        TextSize = 12,
+                        ClearTextOnFocus = false,
+                    }, container)
+                    create("UICorner", { CornerRadius = UDim.new(0, 6) }, box)
+                    local boxStroke = create("UIStroke", { Color = TechUI.Theme.Stroke, Thickness = 1 }, box)
+                    create("UIPadding", { PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 8) }, box)
+
+                    local inputObj = {
+                        Value = tostring(iOpts.Default or ""),
+                        _callbacks = {},
+                    }
+                    if type(iOpts.Callback) == "function" then
+                        inputObj._callbacks[1] = iOpts.Callback
+                    end
+
+                    function inputObj:SetValue(val)
+                        val = tostring(val or "")
+                        self.Value = val
+                        if box.Text ~= val then
+                            box.Text = val
+                        end
+                        for _, cb in ipairs(self._callbacks) do
+                            pcall(cb, val)
+                        end
+                    end
+
+                    function inputObj:OnChanged(cb)
+                        if type(cb) == "function" then
+                            self._callbacks[#self._callbacks + 1] = cb
+                        end
+                    end
+
+                    TechUI:GiveSignal(box.Focused:Connect(function()
+                        tween(boxStroke, 0.12, { Color = TechUI.AccentColor })
+                    end))
+                    TechUI:GiveSignal(box.FocusLost:Connect(function()
+                        tween(boxStroke, 0.12, { Color = TechUI.Theme.Stroke })
+                        local txt = box.Text
+                        if iOpts.Numeric then
+                            txt = txt:match("%-?%d*%.?%d*") or ""
+                        end
+                        inputObj:SetValue(txt)
+                    end))
+
+                    TechUI.Options[id] = inputObj
+                    return inputObj
+                end
+
+                function GroupObj:AddLabel(text)
+                    local row = create("Frame", {
+                        Size = UDim2.new(1, 0, 0, 22),
+                        BackgroundTransparency = 1,
+                        LayoutOrder = nextOrder(),
+                    }, Card)
+                    create("TextLabel", {
+                        Size = UDim2.new(1, -60, 1, 0),
+                        BackgroundTransparency = 1,
+                        Text = tostring(text),
+                        TextColor3 = TechUI.Theme.TextMuted,
+                        Font = Enum.Font.GothamMedium,
+                        TextSize = 12,
+                        TextXAlignment = Enum.TextXAlignment.Left,
+                    }, row)
+                    local labelObj = {}
+                    function labelObj:AddKeyPicker(kId, kOpts)
+                        return attachKeyPicker(row, nil, kId, kOpts)
+                    end
+                    return labelObj
+                end
+
+                function GroupObj:AddDropdown(id, dOpts)
+                    dOpts = dOpts or {}
+                    local values = dOpts.Values or {}
+                    local isMulti = dOpts.Multi == true
+                    local searchable = dOpts.Searchable == true
+
+                    local wrapper = create("Frame", {
+                        Size = UDim2.new(1, 0, 0, 44),
+                        AutomaticSize = Enum.AutomaticSize.Y,
+                        BackgroundTransparency = 1,
+                        LayoutOrder = nextOrder(),
+                    }, Card)
+                    create("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 4) }, wrapper)
+
+                    create("TextLabel", {
+                        Size = UDim2.new(1, 0, 0, 16),
+                        BackgroundTransparency = 1,
+                        Text = tostring(dOpts.Text or id),
+                        TextColor3 = TechUI.Theme.TextMuted,
+                        Font = Enum.Font.GothamMedium,
+                        TextSize = 12,
+                        TextXAlignment = Enum.TextXAlignment.Left,
+                        LayoutOrder = 1,
+                    }, wrapper)
+
+                    local HeaderBtn = create("TextButton", {
+                        Size = UDim2.new(1, 0, 0, 26),
+                        BackgroundColor3 = TechUI.Theme.BgControl,
+                        Text = "",
+                        AutoButtonColor = false,
+                        LayoutOrder = 2,
+                    }, wrapper)
+                    create("UICorner", { CornerRadius = UDim.new(0, 6) }, HeaderBtn)
+                    local hStroke = create("UIStroke", { Color = TechUI.Theme.Stroke, Thickness = 1 }, HeaderBtn)
+
+                    local DisplayText = create("TextLabel", {
+                        Size = UDim2.new(1, -28, 1, 0),
+                        Position = UDim2.fromOffset(8, 0),
+                        BackgroundTransparency = 1,
+                        Text = "--",
+                        TextColor3 = TechUI.Theme.TextPrimary,
+                        Font = Enum.Font.GothamMedium,
+                        TextSize = 12,
+                        TextTruncate = Enum.TextTruncate.AtEnd,
+                        TextXAlignment = Enum.TextXAlignment.Left,
+                    }, HeaderBtn)
+
+                    local Chevron = create("TextLabel", {
+                        Size = UDim2.fromOffset(20, 26),
+                        Position = UDim2.new(1, -22, 0, 0),
+                        BackgroundTransparency = 1,
+                        Text = "v",
+                        TextColor3 = TechUI.Theme.TextMuted,
+                        Font = Enum.Font.GothamBold,
+                        TextSize = 12,
+                    }, HeaderBtn)
+
+                    local ListContainer = create("Frame", {
+                        Size = UDim2.new(1, 0, 0, 0),
+                        AutomaticSize = Enum.AutomaticSize.Y,
+                        BackgroundColor3 = TechUI.Theme.BgMain,
+                        Visible = false,
+                        LayoutOrder = 3,
+                    }, wrapper)
+                    create("UICorner", { CornerRadius = UDim.new(0, 6) }, ListContainer)
+                    create("UIStroke", { Color = TechUI.Theme.Stroke, Thickness = 1 }, ListContainer)
+                    create("UIPadding", {
+                        PaddingTop = UDim.new(0, 4),
+                        PaddingBottom = UDim.new(0, 4),
+                        PaddingLeft = UDim.new(0, 4),
+                        PaddingRight = UDim.new(0, 4),
+                    }, ListContainer)
+                    create("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 3) }, ListContainer)
+
+                    local SearchBox
+                    if searchable then
+                        SearchBox = create("TextBox", {
+                            Size = UDim2.new(1, 0, 0, 22),
+                            BackgroundColor3 = TechUI.Theme.BgControl,
+                            Text = "",
+                            PlaceholderText = "搜索...",
+                            PlaceholderColor3 = TechUI.Theme.TextMuted,
+                            TextColor3 = TechUI.Theme.TextPrimary,
+                            Font = Enum.Font.Gotham,
+                            TextSize = 11,
+                            ClearTextOnFocus = false,
+                            LayoutOrder = 0,
+                        }, ListContainer)
+                        create("UICorner", { CornerRadius = UDim.new(0, 4) }, SearchBox)
+                        create("UIPadding", { PaddingLeft = UDim.new(0, 6) }, SearchBox)
+                    end
+
+                    local ScrollList = create("ScrollingFrame", {
+                        Size = UDim2.new(1, 0, 0, 110),
+                        BackgroundTransparency = 1,
+                        ScrollBarThickness = 2,
+                        ScrollBarImageColor3 = TechUI.Theme.Stroke,
+                        CanvasSize = UDim2.fromOffset(0, 0),
+                        AutomaticCanvasSize = Enum.AutomaticSize.Y,
+                        BorderSizePixel = 0,
+                        LayoutOrder = 1,
+                    }, ListContainer)
+                    create("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 2) }, ScrollList)
+
+                    local initialVal
+                    if isMulti then
+                        initialVal = type(dOpts.Default) == "table" and dOpts.Default or {}
+                    else
+                        if type(dOpts.Default) == "number" then
+                            initialVal = values[dOpts.Default]
+                        else
+                            initialVal = dOpts.Default or values[1]
+                        end
+                    end
+
+                    local dropObj = {
+                        Values = values,
+                        Value = initialVal,
+                        Multi = isMulti,
+                        _callbacks = {},
+                        _open = false,
+                    }
+                    if type(dOpts.Callback) == "function" then
+                        dropObj._callbacks[1] = dOpts.Callback
+                    end
+
+                    local function updateDisplay()
+                        if isMulti then
+                            local selected = {}
+                            for k, v in pairs(dropObj.Value) do
+                                if v then selected[#selected + 1] = tostring(k) end
+                            end
+                            table.sort(selected)
+                            DisplayText.Text = #selected > 0 and table.concat(selected, ", ") or "未选择"
+                        else
+                            DisplayText.Text = dropObj.Value ~= nil and tostring(dropObj.Value) or "--"
+                        end
+                    end
+
+                    local function rebuildOptions()
+                        for _, child in ipairs(ScrollList:GetChildren()) do
+                            if child:IsA("TextButton") then
+                                child:Destroy()
+                            end
+                        end
+
+                        local filter = SearchBox and string.lower(SearchBox.Text) or ""
+                        local visibleCount = 0
+                        for idx, itemVal in ipairs(dropObj.Values) do
+                            local itemStr = tostring(itemVal)
+                            if filter == "" or string.find(string.lower(itemStr), filter, 1, true) then
+                                visibleCount = visibleCount + 1
+                                local isSelected = isMulti
+                                    and (dropObj.Value[itemVal] == true)
+                                    or (dropObj.Value == itemVal)
+
+                                local optBtn = create("TextButton", {
+                                    Size = UDim2.new(1, 0, 0, 22),
+                                    BackgroundColor3 = isSelected and TechUI.Theme.BgControlHover or TechUI.Theme.BgCard,
+                                    Text = (isSelected and "> " or "  ") .. itemStr,
+                                    TextColor3 = isSelected and TechUI.AccentColor or TechUI.Theme.TextMuted,
+                                    Font = Enum.Font.GothamMedium,
+                                    TextSize = 11,
+                                    TextXAlignment = Enum.TextXAlignment.Left,
+                                    AutoButtonColor = false,
+                                    LayoutOrder = idx,
+                                }, ScrollList)
+                                create("UICorner", { CornerRadius = UDim.new(0, 4) }, optBtn)
+                                create("UIPadding", { PaddingLeft = UDim.new(0, 6) }, optBtn)
+
+                                TechUI:GiveSignal(optBtn.MouseButton1Click:Connect(function()
+                                    if isMulti then
+                                        local nextMap = {}
+                                        for k, v in pairs(dropObj.Value) do
+                                            nextMap[k] = v
+                                        end
+                                        nextMap[itemVal] = not (nextMap[itemVal] == true)
+                                        dropObj:SetValue(nextMap)
+                                    else
+                                        dropObj:SetValue(itemVal)
+                                        dropObj._open = false
+                                        ListContainer.Visible = false
+                                        Chevron.Text = "v"
+                                    end
+                                end))
+                            end
+                        end
+                        ScrollList.Size = UDim2.new(1, 0, 0, math.clamp(visibleCount * 24, 24, 120))
+                        updateDisplay()
+                    end
+
+                    function dropObj:SetValue(val)
+                        if isMulti then
+                            self.Value = type(val) == "table" and val or {}
+                        else
+                            if type(val) == "number" then
+                                self.Value = self.Values[val]
+                            else
+                                self.Value = val
+                            end
+                        end
+                        rebuildOptions()
+                        for _, cb in ipairs(self._callbacks) do
+                            pcall(cb, self.Value)
+                        end
+                    end
+
+                    function dropObj:SetValues(newList)
+                        self.Values = type(newList) == "table" and newList or {}
+                        if not isMulti and self.Value ~= nil and not table.find(self.Values, self.Value) then
+                            self.Value = self.Values[1]
+                        end
+                        rebuildOptions()
+                    end
+
+                    function dropObj:OnChanged(cb)
+                        if type(cb) == "function" then
+                            self._callbacks[#self._callbacks + 1] = cb
+                        end
+                    end
+
+                    TechUI:GiveSignal(HeaderBtn.MouseButton1Click:Connect(function()
+                        dropObj._open = not dropObj._open
+                        ListContainer.Visible = dropObj._open
+                        Chevron.Text = dropObj._open and "^" or "v"
+                        tween(hStroke, 0.12, { Color = dropObj._open and TechUI.AccentColor or TechUI.Theme.Stroke })
+                        if dropObj._open then
+                            rebuildOptions()
+                        end
+                    end))
+
+                    if SearchBox then
+                        TechUI:GiveSignal(SearchBox:GetPropertyChangedSignal("Text"):Connect(rebuildOptions))
+                    end
+
+                    rebuildOptions()
+                    TechUI.Options[id] = dropObj
+                    return dropObj
+                end
+
+                return GroupObj
+            end
+
+            self.Tabs[#self.Tabs + 1] = TabObj
+            return TabObj
+        end
+
+        return WindowObj
+    end
+
+    -- Built-in ThemeManager (Tech Accent Presets)
+    local TechThemeManager = {
+        _lib = TechUI,
+        _folder = "EltonsHub",
+    }
+    function TechThemeManager:SetLibrary(lib) self._lib = lib end
+    function TechThemeManager:SetFolder(f) self._folder = f end
+    function TechThemeManager:SetDefaultTheme(_) end
+    function TechThemeManager:ApplyToTab(tab)
+        local group = tab:AddGroupbox({ Side = "Left", Name = "主题配色 // THEME" })
+        local presetNames = {}
+        for k in pairs(TechUI.AccentPresets) do
+            presetNames[#presetNames + 1] = k
+        end
+        table.sort(presetNames)
+
+        group:AddDropdown("TechAccentTheme", {
+            Text = "科技光效主题",
+            Values = presetNames,
+            Multi = false,
+            Default = 1,
+            Callback = function(val)
+                local col = TechUI.AccentPresets[val]
+                if col then
+                    TechUI:SetAccent(col)
+                end
+            end,
+        })
+    end
+
+    -- Built-in SaveManager (JSON Config Persistence)
+    local TechSaveManager = {
+        _lib = TechUI,
+        _folder = "EltonsHub/Saves/Ultimate Battlegrounds1",
+        _ignore = {},
+    }
+    function TechSaveManager:SetLibrary(lib) self._lib = lib end
+    function TechSaveManager:IgnoreThemeSettings() end
+    function TechSaveManager:SetIgnoreIndexes(list)
+        self._ignore = {}
+        if type(list) == "table" then
+            for _, k in ipairs(list) do
+                self._ignore[k] = true
+            end
+        end
+    end
+    function TechSaveManager:SetFolder(f) self._folder = f end
+
+    local function ensureFolder(path)
+        local parts = string.split(path, "/")
+        local cur = ""
+        for _, p in ipairs(parts) do
+            cur = cur == "" and p or (cur .. "/" .. p)
+            pcall(function()
+                if isfolder and makefolder and not isfolder(cur) then
+                    makefolder(cur)
+                end
+            end)
+        end
+    end
+
+    function TechSaveManager:GetConfigs()
+        local out = {}
+        pcall(function()
+            ensureFolder(self._folder)
+            if listfiles then
+                for _, file in ipairs(listfiles(self._folder)) do
+                    local name = file:match("([^/\\]+)%.json$")
+                    if name then
+                        out[#out + 1] = name
+                    end
+                end
+            end
+        end)
+        table.sort(out)
+        if #out == 0 then out[1] = "default" end
+        return out
+    end
+
+    function TechSaveManager:Save(name)
+        if not name or name == "" then return false end
+        local data = { Toggles = {}, Options = {} }
+        for id, t in pairs(self._lib.Toggles) do
+            if not self._ignore[id] then
+                data.Toggles[id] = t.Value == true
+            end
+        end
+        for id, o in pairs(self._lib.Options) do
+            if not self._ignore[id] and o.Value ~= nil then
+                data.Options[id] = o.Value
+            end
+        end
+        local ok = pcall(function()
+            ensureFolder(self._folder)
+            writefile(self._folder .. "/" .. name .. ".json", HttpService:JSONEncode(data))
+        end)
+        return ok
+    end
+
+    function TechSaveManager:Load(name)
+        if not name or name == "" then return false end
+        local path = self._folder .. "/" .. name .. ".json"
+        local ok, raw = pcall(function()
+            return isfile and isfile(path) and readfile(path)
+        end)
+        if not ok or not raw then return false end
+        local decodedOk, data = pcall(HttpService.JSONDecode, HttpService, raw)
+        if not decodedOk or type(data) ~= "table" then return false end
+
+        if type(data.Toggles) == "table" then
+            for id, val in pairs(data.Toggles) do
+                local t = self._lib.Toggles[id]
+                if t and not self._ignore[id] then
+                    pcall(t.SetValue, t, val)
+                end
+            end
+        end
+        if type(data.Options) == "table" then
+            for id, val in pairs(data.Options) do
+                local o = self._lib.Options[id]
+                if o and not self._ignore[id] then
+                    pcall(o.SetValue, o, val)
+                end
+            end
+        end
+        return true
+    end
+
+    function TechSaveManager:LoadAutoloadConfig()
+        pcall(function()
+            local autoPath = self._folder .. "/autoload.txt"
+            if isfile and isfile(autoPath) then
+                local name = (readfile(autoPath):match("^%s*(.-)%s*$") or "")
+                if name ~= "" then
+                    self:Load(name)
+                end
+            end
+        end)
+    end
+
+    function TechSaveManager:BuildConfigSection(tab)
+        local group = tab:AddGroupbox({ Side = "Left", Name = "配置管理 // CONFIG" })
+        local nameInput = group:AddInput("ConfigNameInput", {
+            Text = "配置名称",
+            Default = "default",
+        })
+        local listDrop = group:AddDropdown("ConfigListDropdown", {
+            Text = "已保存配置",
+            Values = self:GetConfigs(),
+            Multi = false,
+            Default = 1,
+        })
+        group:AddButton("保存配置", function()
+            local cfgName = (nameInput.Value ~= "" and nameInput.Value) or tostring(listDrop.Value)
+            if self:Save(cfgName) then
+                listDrop:SetValues(self:GetConfigs())
+                TechUI:Notify("配置已保存: " .. cfgName, 2.5)
+            end
+        end)
+        group:AddButton("加载配置", function()
+            local cfgName = tostring(listDrop.Value)
+            if self:Load(cfgName) then
+                TechUI:Notify("配置已加载: " .. cfgName, 2.5)
+            else
+                TechUI:Notify("未找到配置: " .. cfgName, 2.5)
+            end
+        end)
+        group:AddButton("设为自动加载", function()
+            local cfgName = tostring(listDrop.Value)
+            pcall(function()
+                ensureFolder(self._folder)
+                writefile(self._folder .. "/autoload.txt", cfgName)
+                TechUI:Notify("已设为默认配置: " .. cfgName, 2.5)
+            end)
+        end)
+        group:AddButton("刷新配置列表", function()
+            listDrop:SetValues(self:GetConfigs())
+        end)
+    end
+
+    -- Minimalist Tech Floating Pill Button (PC & Mobile)
+    task.spawn(function()
+        repeat task.wait() until game:IsLoaded()
+        if TechUI.Unloaded then return end
+
+        local FloatGui = create("ScreenGui", {
+            Name = "ControlButtonGUI",
+            ResetOnSpawn = false,
+            DisplayOrder = 999999999,
+        }, getGuiParent())
+        TechUI.ControlButtonGui = FloatGui
+
+        local PillBtn = create("TextButton", {
+            Size = UDim2.fromOffset(92, 30),
+            Position = UDim2.new(0, 18, 0.22, 0),
+            BackgroundColor3 = TechUI.Theme.BgMain,
+            BackgroundTransparency = 0.08,
+            Text = "",
+            AutoButtonColor = false,
+        }, FloatGui)
+        create("UICorner", { CornerRadius = UDim.new(1, 0) }, PillBtn)
+        local pStroke = create("UIStroke", { Thickness = 1.2, Transparency = 0.2 }, PillBtn)
+        registerAccent(pStroke, "Color", 0.7)
+
+        local pDot = create("Frame", {
+            Size = UDim2.fromOffset(6, 6),
+            Position = UDim2.new(0, 12, 0.5, -3),
+            BorderSizePixel = 0,
+        }, PillBtn)
+        create("UICorner", { CornerRadius = UDim.new(1, 0) }, pDot)
+        registerAccent(pDot, "BackgroundColor3")
+
+        local pText = create("TextLabel", {
+            Size = UDim2.new(1, -24, 1, 0),
+            Position = UDim2.fromOffset(22, 0),
+            BackgroundTransparency = 1,
+            Text = "UBG // UI",
+            TextColor3 = TechUI.Theme.TextPrimary,
+            Font = Enum.Font.Code,
+            TextSize = 11,
+            TextXAlignment = Enum.TextXAlignment.Left,
+        }, PillBtn)
+
+        local dragging = false
+        local moved = false
+        local dragStart, startPos
+
+        TechUI:GiveSignal(PillBtn.MouseEnter:Connect(function()
+            tween(PillBtn, 0.12, { BackgroundColor3 = TechUI.Theme.BgControlHover })
+        end))
+        TechUI:GiveSignal(PillBtn.MouseLeave:Connect(function()
+            tween(PillBtn, 0.12, { BackgroundColor3 = TechUI.Theme.BgMain })
+        end))
+        TechUI:GiveSignal(PillBtn.InputBegan:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton1
+                or input.UserInputType == Enum.UserInputType.Touch then
+                dragging = true
+                moved = false
+                dragStart = input.Position
+                startPos = PillBtn.Position
+            end
+        end))
+        TechUI:GiveSignal(PillBtn.InputEnded:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton1
+                or input.UserInputType == Enum.UserInputType.Touch then
+                dragging = false
+                if not moved then
+                    TechUI:Toggle()
+                end
+            end
+        end))
+        TechUI:GiveSignal(UserInputService.InputChanged:Connect(function(input)
+            if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement
+                or input.UserInputType == Enum.UserInputType.Touch) then
+                local delta = input.Position - dragStart
+                if delta.Magnitude > 4 then
+                    moved = true
+                end
+                PillBtn.Position = UDim2.new(
+                    startPos.X.Scale, startPos.X.Offset + delta.X,
+                    startPos.Y.Scale, startPos.Y.Offset + delta.Y
+                )
+            end
+        end))
+    end)
+
+    Library = TechUI
+    ThemeManager = TechThemeManager
+    SaveManager = TechSaveManager
+end
+
 local Options = Library.Options
 local IsMobileDevice = Library.IsMobile == true
 do
@@ -25,32 +1647,15 @@ do
 end
 
 local Window = Library:CreateWindow({
-    Title = "Ultimate Battlegrounds",
-    Footer = "By elton",
-    NotifySide = "Right",
-    ShowCustomCursor = true,
-	ShowMobileButtons = false,
+    Title = "终极战场",
+    Footer = "by Doro",
     Size = IsMobileDevice
-        and UDim2.fromOffset(811, 462)
-        or UDim2.fromOffset(760, 520),
-    CornerRadius = 15,
-    Font = Enum.Font.Fantasy,
+        and UDim2.fromOffset(720, 440)
+        or UDim2.fromOffset(780, 520),
 })
 
 if IsMobileDevice then
-    local mainFrame = Window.MainFrame
-    mainFrame.Size = UDim2.fromOffset(811, 462)
-    Library:SetDPIScale(65)
-
-    task.defer(function()
-        if not mainFrame.Parent then return end
-        local viewportSize = workspace.CurrentCamera.ViewportSize
-        local absoluteSize = mainFrame.AbsoluteSize
-        mainFrame.Position = UDim2.fromOffset(
-            math.floor((viewportSize.X - absoluteSize.X) * 0.5),
-            math.floor((viewportSize.Y - absoluteSize.Y) * 0.5) - 8
-        )
-    end)
+    Library:SetDPIScale(75)
 end
 
 local TabPages = {
@@ -75,17 +1680,8 @@ local Groups = {
     FarmServerHop = TabPages.Farm:AddGroupbox({ Side = "Left", Name = "自动切换服务器", PopOut = false }),
     MiscGeneral = TabPages.Misc:AddGroupbox({ Side = "Left", Name = "常规杂项", PopOut = false }),
     MiscESP = TabPages.Misc:AddGroupbox({ Side = "Right", Name = "ESP设置", PopOut = false }),
-    Settings = TabPages.Settings:AddGroupbox({ Side = "Left", Name = "脚本", PopOut = false }),
 }
 
-local Players = game:GetService("Players")
-local RunService = game:GetService("RunService")
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local HttpService = game:GetService("HttpService")
-local Lighting = game:GetService("Lighting")
-local TweenService = game:GetService("TweenService")
-local Debris = game:GetService("Debris")
-local LocalPlayer = Players.LocalPlayer
 local Folders = {
     Toggles = ReplicatedStorage:WaitForChild("Settings"):WaitForChild("Toggles"),
     Multipliers = ReplicatedStorage:WaitForChild("Settings"):WaitForChild("Multipliers"),
@@ -138,6 +1734,7 @@ local GrabSpin = {
     GrabModule = nil,
     FaceModule = nil,
     ValidateModule = nil,
+    LastModuleAttempt = 0,
     FacingLocked = false,
     Target = nil,
 }
@@ -146,6 +1743,12 @@ local function getGrabModules()
     if GrabSpin.GrabModule and GrabSpin.FaceModule and GrabSpin.ValidateModule then
         return GrabSpin.GrabModule, GrabSpin.FaceModule, GrabSpin.ValidateModule
     end
+
+    local now = os.clock()
+    if now - GrabSpin.LastModuleAttempt < 1 then
+        return nil
+    end
+    GrabSpin.LastModuleAttempt = now
 
     local ok, grab, face, validate = pcall(function()
         local core = RemoteCache.Core or require(ReplicatedStorage:WaitForChild("Core"))
@@ -219,150 +1822,48 @@ local function startGrabSpin()
     end)
 end
 
-task.spawn(function()
-
-    repeat task.wait() until game:IsLoaded()
-    repeat task.wait() until Window
-
-    if Library.Unloaded then
-        return
-    end
-
-    local player = game:GetService("Players").LocalPlayer
-    local PlayerGui = player:WaitForChild("PlayerGui")
-    local UIS = game:GetService("UserInputService")
-    local TweenService = game:GetService("TweenService")
-
-    if Library.Unloaded then
-        return
-    end
-
-    if PlayerGui:FindFirstChild("ControlButtonGUI") then
-        PlayerGui.ControlButtonGUI:Destroy()
-    end
-
-    local ScreenGui = Instance.new("ScreenGui")
-    ScreenGui.Name = "ControlButtonGUI"
-    ScreenGui.ResetOnSpawn = false
-    ScreenGui.DisplayOrder = 999999999
-    ScreenGui.Parent = PlayerGui
-    Library.ControlButtonGui = ScreenGui
-
-    local ControlButton = Instance.new("ImageButton")
-    ControlButton.Size = UDim2.new(0, 40, 0, 40)
-    ControlButton.Position = UDim2.new(0.10, -70, 0.22, -25)
-    ControlButton.Image = "rbxassetid://116498441103707"
-    ControlButton.BackgroundColor3 = Color3.fromRGB(35,35,35)
-    ControlButton.Parent = ScreenGui
-
-    local corner = Instance.new("UICorner")
-    corner.CornerRadius = UDim.new(1,0)
-    corner.Parent = ControlButton
-
-    local stroke = Instance.new("UIStroke")
-    stroke.Thickness = 2
-    stroke.Color = Color3.fromRGB(70,70,70)
-    stroke.Parent = ControlButton
-
-    local isMinimized = false
-
-    Library:GiveSignal(ControlButton.MouseButton1Down:Connect(function()
-        TweenService:Create(ControlButton, TweenInfo.new(0.1), {
-            Size = UDim2.new(0, 48, 0, 48)
-        }):Play()
-    end))
-
-    Library:GiveSignal(ControlButton.MouseButton1Up:Connect(function()
-        TweenService:Create(ControlButton, TweenInfo.new(0.1), {
-            Size = UDim2.new(0, 40, 0, 40)
-        }):Play()
-    end))
-
-    Library:GiveSignal(ControlButton.MouseEnter:Connect(function()
-        TweenService:Create(ControlButton, TweenInfo.new(0.15), {
-            BackgroundColor3 = Color3.fromRGB(45,45,45)
-        }):Play()
-    end))
-
-    Library:GiveSignal(ControlButton.MouseLeave:Connect(function()
-        TweenService:Create(ControlButton, TweenInfo.new(0.15), {
-            BackgroundColor3 = Color3.fromRGB(35,35,35)
-        }):Play()
-    end))
-
-    Library:GiveSignal(ControlButton.MouseButton1Click:Connect(function()
-        isMinimized = not isMinimized
-        Library:Toggle(not isMinimized)
-    end))
-
-    local dragging
-    local dragStart
-    local startPos
-
-    Library:GiveSignal(ControlButton.InputBegan:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1
-        or input.UserInputType == Enum.UserInputType.Touch then
-
-            dragging = true
-            dragStart = input.Position
-            startPos = ControlButton.Position
-        end
-    end))
-
-    Library:GiveSignal(ControlButton.InputEnded:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1
-        or input.UserInputType == Enum.UserInputType.Touch then
-            dragging = false
-        end
-    end))
-
-    Library:GiveSignal(UIS.InputChanged:Connect(function(input)
-        if dragging and (
-            input.UserInputType == Enum.UserInputType.MouseMovement
-            or input.UserInputType == Enum.UserInputType.Touch
-        ) then
-
-            local delta = input.Position - dragStart
-
-            ControlButton.Position = UDim2.new(
-                startPos.X.Scale, startPos.X.Offset + delta.X,
-                startPos.Y.Scale, startPos.Y.Offset + delta.Y
-            )
-        end
-    end))
-
-    Library:OnUnload(function()
-        dragging = false
-        if ScreenGui.Parent then
-            ScreenGui:Destroy()
-        end
-    end)
-
-end)
-
 local getThreadIdentity = getthreadidentity or getthreadcontext
 local setThreadIdentity = setthreadidentity or setthreadcontext
+local hasGetIdentity = type(getThreadIdentity) == "function"
+local hasSetIdentity = type(setThreadIdentity) == "function"
 
 local function RunWithIdentity(identity, callback, ...)
+    if not hasSetIdentity then
+        return pcall(callback, ...)
+    end
+
     local originalIdentity = 8
-    if type(getThreadIdentity) == "function" then
+    if hasGetIdentity then
         local success, currentIdentity = pcall(getThreadIdentity)
         if success and type(currentIdentity) == "number" then
             originalIdentity = currentIdentity
         end
     end
 
-    if type(setThreadIdentity) == "function" then
-        pcall(setThreadIdentity, identity)
-    end
-
+    pcall(setThreadIdentity, identity)
     local results = table.pack(pcall(callback, ...))
-
-    if type(setThreadIdentity) == "function" then
-        pcall(setThreadIdentity, originalIdentity)
-    end
+    pcall(setThreadIdentity, originalIdentity)
 
     return table.unpack(results, 1, results.n)
+end
+
+local function CallWithIdentity(identity, callback, ...)
+    if not hasSetIdentity then
+        return pcall(callback, ...)
+    end
+
+    local originalIdentity = 8
+    if hasGetIdentity then
+        local success, currentIdentity = pcall(getThreadIdentity)
+        if success and type(currentIdentity) == "number" then
+            originalIdentity = currentIdentity
+        end
+    end
+
+    pcall(setThreadIdentity, identity)
+    local success, err = pcall(callback, ...)
+    pcall(setThreadIdentity, originalIdentity)
+    return success, err
 end
 
 local SharedRuntime = {
@@ -477,6 +1978,17 @@ function SharedRuntime:GetPlayerByName(name)
     end
 end
 
+function SharedRuntime:GetLocalCharacterName()
+    local charVal = self._LocalCharValue
+    if not charVal or not charVal.Parent then
+        local data = LocalPlayer:FindFirstChild("Data")
+        charVal = data and data:FindFirstChild("Character")
+        self._LocalCharValue = charVal
+    end
+    local value = charVal and charVal.Value
+    return (value and value ~= "") and value or nil
+end
+
 function SharedRuntime:_DisconnectSchedulerIfIdle(mode)
     if next(self.SchedulerJobs[mode]) ~= nil then return end
     local connection = self.SchedulerConnections[mode]
@@ -517,84 +2029,6 @@ function SharedRuntime:RemoveJob(name, mode)
     self:_DisconnectSchedulerIfIdle(mode)
 end
 
-do
-    local environment = getgenv and getgenv() or _G
-    local broker = environment.__CFrameValidationBroker
-    if type(broker) ~= "table" then
-        broker = {
-            Installed = false,
-            Consumers = {},
-            ConsumerOrder = {},
-        }
-        environment.__CFrameValidationBroker = broker
-    end
-    broker.Consumers = broker.Consumers or {}
-    broker.ConsumerOrder = broker.ConsumerOrder or {}
-    table.clear(broker.Consumers)
-    table.clear(broker.ConsumerOrder)
-    SharedRuntime.ValidateBroker = broker
-end
-
-function SharedRuntime:EnsureValidateHook(core)
-    local broker = self.ValidateBroker
-    if broker.Installed then return true end
-    if type(hookfunction) ~= "function" or type(core) ~= "table" then return false end
-
-    local success, validate = RunWithIdentity(8, function()
-        return core.Get("Character", "Validate")
-    end)
-    local target = success and validate and validate.CFrame
-    if type(target) ~= "function" then return false end
-
-    local original
-    local protectedReplacement = function(cframe, ...)
-        if typeof(cframe) == "CFrame" then
-            for index = 1, #broker.ConsumerOrder do
-                local consumer = broker.Consumers[broker.ConsumerOrder[index]]
-                if consumer then
-                    local transformed, result = pcall(consumer, cframe)
-                    if transformed and typeof(result) == "CFrame" then
-                        cframe = result
-                    end
-                end
-            end
-        end
-        return original(cframe, ...)
-    end
-    local replacement = function(cframe, ...)
-        return protectedReplacement(cframe, ...)
-    end
-    if type(newcclosure) == "function" then
-        replacement = newcclosure(replacement)
-    end
-
-    local hooked, previous = pcall(hookfunction, target, replacement)
-    if not hooked or type(previous) ~= "function" then return false end
-    original = previous
-    broker.Target = target
-    broker.Original = previous
-    broker.Installed = true
-    return true
-end
-
-function SharedRuntime:SetValidateConsumer(name, callback)
-    local broker = self.ValidateBroker
-    if broker.Consumers[name] == nil then
-        broker.ConsumerOrder[#broker.ConsumerOrder + 1] = name
-    end
-    broker.Consumers[name] = callback
-end
-
-function SharedRuntime:RemoveValidateConsumer(name)
-    local broker = self.ValidateBroker
-    broker.Consumers[name] = nil
-    for index = #broker.ConsumerOrder, 1, -1 do
-        if broker.ConsumerOrder[index] == name then
-            table.remove(broker.ConsumerOrder, index)
-        end
-    end
-end
-
 function SharedRuntime:Destroy()
     for mode, jobs in pairs(self.SchedulerJobs) do
         table.clear(jobs)
@@ -605,8 +2039,7 @@ function SharedRuntime:Destroy()
     for player in pairs(self.PlayerData) do
         self:UnbindPlayer(player)
     end
-    table.clear(self.ValidateBroker.Consumers)
-    table.clear(self.ValidateBroker.ConsumerOrder)
+    self._LocalCharValue = nil
 end
 
 for _, player in ipairs(Players:GetPlayers()) do
@@ -650,8 +2083,8 @@ local function startKillAuraRange()
 
     KillAuraConfig.KillAuraLoop = task.spawn(function()
         while KillAuraConfig.KillAuraRangeEnabled do
-            local character = LocalPlayer.Character
-            local root = character and character:FindFirstChild("HumanoidRootPart")
+            local localData = SharedRuntime:GetCharacterData(LocalPlayer)
+            local root = localData and localData.Root
             local remoteLibrary = RemoteCache.RemoteLibrary
             if root and remoteLibrary and type(remoteLibrary.Send) == "function" then
                 pcall(remoteLibrary.Send, "Dash", root.CFrame, "L", 1)
@@ -839,7 +2272,7 @@ local function getKillAuraHealth(humanoid)
 end
 
 local function getKillAuraRepetitions(characterName, health, maximumHealth)
-    local maximumRepetitions = characterName == "Gon" and 20 or 50
+    local maximumRepetitions = characterName == "Gon" and 200 or 500
     if health <= 0 or maximumHealth <= 0 or health >= maximumHealth then
         return maximumRepetitions
     end
@@ -929,9 +2362,7 @@ local function executeKillAuraAttack()
     local humanoid = localData and localData.Humanoid
     if not localRoot or not humanoid or humanoid.Health <= 0 then return end
 
-    local data = LocalPlayer:FindFirstChild("Data")
-    local characterValue = data and data:FindFirstChild("Character")
-    local characterName = characterValue and characterValue.Value
+    local characterName = SharedRuntime:GetLocalCharacterName()
     local characterFolder = characterName
         and RemoteCache.CharactersFolder
         and RemoteCache.CharactersFolder:FindFirstChild(characterName)
@@ -972,7 +2403,7 @@ local function executeKillAuraAttack()
     end
 
     if #hitCharacters == 0 then return end
-    RunWithIdentity(5, function()
+    CallWithIdentity(5, function()
         RemoteCache.AbilitiesRemote:FireServer(wallCombo, 69)
         RemoteCache.CombatRemote:FireServer(wallCombo, "", 4, 69, {
             BestHitCharacter = nil,
@@ -1015,14 +2446,12 @@ do
     }
 
     function runtime:Execute()
-        local character = LocalPlayer.Character
-        local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-        local health = humanoid and (humanoid:GetAttribute("Health") or humanoid.Health) or 0
+        local localData = SharedRuntime:GetCharacterData(LocalPlayer)
+        local character = localData and localData.Character
+        local health = SharedRuntime:GetCharacterHealth(localData)
         if not character or health <= 0 then return end
 
-        local data = LocalPlayer:FindFirstChild("Data")
-        local characterValue = data and data:FindFirstChild("Character")
-        local characterName = characterValue and characterValue.Value
+        local characterName = SharedRuntime:GetLocalCharacterName()
         local charactersFolder = RemoteCache.CharactersFolder
         local characterFolder = characterName and charactersFolder
             and charactersFolder:FindFirstChild(characterName)
@@ -1034,7 +2463,7 @@ do
         local repetitions = characterName == "Gon" and 20 or 50
         local hitCharacters = table.create(repetitions, character)
 
-        RunWithIdentity(5, function()
+        CallWithIdentity(5, function()
             abilityRemote:FireServer(wallCombo, 69)
             combatRemote:FireServer(wallCombo, "", 4, 69, {
                 BestHitCharacter = character,
@@ -1115,8 +2544,8 @@ local function doDash()
         return
     end
 
-    local character = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
-    local root = character:FindFirstChild("HumanoidRootPart")
+    local localData = SharedRuntime:GetCharacterData(LocalPlayer)
+    local root = localData and localData.Root
     local remoteLibrary = RemoteCache.RemoteLibrary
     if root and remoteLibrary and type(remoteLibrary.Send) == "function" then
         pcall(remoteLibrary.Send, "Dash", root.CFrame, "L", 1)
@@ -1338,34 +2767,15 @@ local function initializeCombatHooks()
 
             doDash()
 
-            RunWithIdentity(5, function()
-                local dataFolder = LocalPlayer:WaitForChild("Data", 5)
-                if not dataFolder then
+            CallWithIdentity(5, function()
+                local charValue = SharedRuntime:GetLocalCharacterName()
+                local charactersFolder = RemoteCache.CharactersFolder or ReplicatedStorage:FindFirstChild("Characters")
+                local characterData = charValue and charactersFolder and charactersFolder:FindFirstChild(charValue)
+                local abilityRemote = RemoteCache.AbilitiesRemote
+                local actionRemote = RemoteCache.CombatRemote
+                if not characterData or not abilityRemote or not actionRemote then
                     return
                 end
-
-                local characterValue = dataFolder:WaitForChild("Character", 5)
-                if not characterValue then
-                    return
-                end
-
-                local charValue = characterValue.Value
-                if not charValue then
-                    return
-                end
-
-                local charactersFolder = ReplicatedStorage:WaitForChild("Characters", 5)
-                if not charactersFolder then
-                    return
-                end
-
-                local characterData = charactersFolder:FindFirstChild(charValue)
-                if not characterData then
-                    return
-                end
-
-                local abilityRemote = ReplicatedStorage.Remotes.Abilities.Ability
-                local actionRemote = ReplicatedStorage.Remotes.Combat.Action
 
                 if state.enhancerMultiplier == 0 then
                     abilityRemote:FireServer(nil, 69)
@@ -1448,25 +2858,6 @@ state.restore = function()
     state.initializing = false
 end
 
-local function enableHitbox()
-    state.enabled = true
-    local combat = getCombatModule()
-    if combat and state.hitboxWrapper then
-        combat.Box = state.hitboxWrapper
-    else
-        task.spawn(initializeCombatHooks)
-    end
-end
-
-local function disableHitbox()
-    state.enabled = false
-    local combat = getCombatModule()
-    if not state.antiCounterEnabled
-        and combat and state.originalHitBox and combat.Box == state.hitboxWrapper then
-        combat.Box = state.originalHitBox
-    end
-end
-
 local function setDamageMultiplierEnabled(enabled)
     state.enhancerEnabled = enabled
     local hit = getHitModule()
@@ -1478,47 +2869,6 @@ local function setDamageMultiplierEnabled(enabled)
         end
     elseif hit and state.originalHitProcess and hit.Process == state.hitProcessWrapper then
         hit.Process = state.originalHitProcess
-    end
-end
-
-state.BeginTemporaryHitbox = function(size)
-    local combat = getCombatModule()
-    if not combat or not state.hitboxWrapper then
-        task.spawn(initializeCombatHooks)
-        return nil
-    end
-
-    local numericSize = math.max(tonumber(size) or 11, 1)
-    local token = {
-        Enabled = state.enabled,
-        Method = state.method,
-        SizeX = state.sizeX,
-        SizeY = state.sizeY,
-        SizeZ = state.sizeZ,
-        CombatBox = combat.Box,
-    }
-
-    state.enabled = true
-    state.method = "Override"
-    state.sizeX = numericSize
-    state.sizeY = numericSize
-    state.sizeZ = numericSize
-    combat.Box = state.hitboxWrapper
-    return token
-end
-
-state.EndTemporaryHitbox = function(token)
-    if type(token) ~= "table" then return end
-
-    state.enabled = token.Enabled == true
-    state.method = token.Method or "Override"
-    state.sizeX = token.SizeX or state.sizeX
-    state.sizeY = token.SizeY or state.sizeY
-    state.sizeZ = token.SizeZ or state.sizeZ
-
-    local combat = getCombatModule()
-    if combat and combat.Box == state.hitboxWrapper and type(token.CombatBox) == "function" then
-        combat.Box = token.CombatBox
     end
 end
 
@@ -1646,6 +2996,10 @@ do
         CancelRemote = nil,
         EmptyPayloadTable = {},
         DefaultHitInfo = { IsFacing = true, IsInFront = true, Blocked = false },
+        HitboxCFrames3 = { nil, nil, nil },
+        HitCharacters3 = { nil, nil, nil },
+        HitboxCFrames5 = { nil, nil, nil, nil, nil },
+        HitCharacters5 = { nil, nil, nil, nil, nil },
     }
 
     function runtime:IsTargetValid(player, targetData)
@@ -1833,16 +3187,26 @@ do
         local randomId = math.random(100000, 999999)
         local actionKey = "Action" .. tostring(math.random(1000, 9999))
         local serverTime = tick()
-        local hitboxCFrames3 = table.create(3, targetCFrame)
-        local hitCharacters3 = table.create(3, target)
-        local hitboxCFrames5 = table.create(5, targetCFrame)
-        local hitCharacters5 = table.create(5, target)
+        local hitboxCFrames3 = self.HitboxCFrames3
+        local hitCharacters3 = self.HitCharacters3
+        for i = 1, 3 do
+            hitboxCFrames3[i] = targetCFrame
+            hitCharacters3[i] = target
+        end
+
+        local hitboxCFrames5 = self.HitboxCFrames5
+        local hitCharacters5 = self.HitCharacters5
+        for i = 1, 5 do
+            hitboxCFrames5[i] = targetCFrame
+            hitCharacters5[i] = target
+        end
+
         local normalAction = self:CreateAction(target, targetCFrame, targetPosition, false, actionKey)
         local finishingAction = self:CreateAction(target, targetCFrame, targetPosition, true, actionKey)
         local emptyTable = self.EmptyPayloadTable
         local hitInfo = self.DefaultHitInfo
 
-        RunWithIdentity(5, function()
+        CallWithIdentity(5, function()
             abilityRemote:FireServer(
                 ability,
                 randomId,
@@ -1951,7 +3315,7 @@ do
         Text = "杀戮光环 V2 范围",
         Default = 67.5,
         Min = 1,
-        Max = 1000,
+        Max = 8000,
         Rounding = 1,
         Suffix = " studs",
         Callback = function(value)
@@ -1992,93 +3356,161 @@ do
     local GodModeState = {
         Method1Enabled = false,
         Method2Enabled = false,
-        Method1Thread = nil,
-        Method2Thread = nil,
+        CharacterValue = nil,
+        CachedCharacterName = nil,
+        CachedWallCombo = nil,
+        CachedAbilityString = nil,
+        CachedUltimateBum = nil,
+    }
+
+    local EmptyTable = {}
+    local SharedHitboxCFrames = { nil }
+    local SharedHitInfo = {
+        Blocked = false,
+        IsFacing = true,
+        IsInFront = true,
+    }
+    local SharedHitCharacters = { nil }
+    local SharedIgnoreList = { nil }
+    local SharedPayload = {
+        HitboxCFrames = SharedHitboxCFrames,
+        BestHitCharacter = nil,
+        HitCharacters = SharedHitCharacters,
+        Ignore = {},
+        DeathInfo = EmptyTable,
+        Actions = {},
+        HitInfo = SharedHitInfo,
+        BlockedCharacters = EmptyTable,
+        ServerTime = 0,
+        FromCFrame = nil,
     }
 
     local function getGodModeWallCombo()
-        local data = LocalPlayer:FindFirstChild("Data")
-        local characterValue = data and data:FindFirstChild("Character")
+        local characterValue = GodModeState.CharacterValue
+        if not characterValue or not characterValue.Parent then
+            local data = LocalPlayer:FindFirstChild("Data")
+            characterValue = data and data:FindFirstChild("Character")
+            GodModeState.CharacterValue = characterValue
+        end
+
         local characterName = characterValue and characterValue.Value
-        local characterFolder = characterName
-            and ReplicatedStorage:FindFirstChild("Characters")
-            and ReplicatedStorage.Characters:FindFirstChild(characterName)
-        return characterName, characterFolder and characterFolder:FindFirstChild("WallCombo")
+        if not characterName or characterName == "" then
+            return nil, nil, nil
+        end
+
+        if GodModeState.CachedCharacterName == characterName
+            and GodModeState.CachedWallCombo
+            and GodModeState.CachedWallCombo.Parent then
+            return characterName, GodModeState.CachedWallCombo, GodModeState.CachedAbilityString
+        end
+
+        local charactersFolder = RemoteCache.CharactersFolder
+            or ReplicatedStorage:FindFirstChild("Characters")
+        local characterFolder = charactersFolder and charactersFolder:FindFirstChild(characterName)
+        local wallCombo = characterFolder and characterFolder:FindFirstChild("WallCombo")
+        if not wallCombo then
+            return nil, nil, nil
+        end
+
+        GodModeState.CachedCharacterName = characterName
+        GodModeState.CachedWallCombo = wallCombo
+        GodModeState.CachedAbilityString = "Characters:" .. characterName .. ":WallCombo"
+        return characterName, wallCombo, GodModeState.CachedAbilityString
+    end
+
+    local function getUltimateBum()
+        local cached = GodModeState.CachedUltimateBum
+        if cached and cached.Parent then
+            return cached
+        end
+
+        local characters = workspace:FindFirstChild("Characters")
+        local npcs = characters and characters:FindFirstChild("NPCs")
+        local target = npcs and npcs:FindFirstChild("The Ultimate Bum")
+        if target and target:IsA("Model") then
+            GodModeState.CachedUltimateBum = target
+            return target
+        end
+
+        GodModeState.CachedUltimateBum = nil
+        return nil
     end
 
     local function applyGodModeToCharacter(targetCharacter)
-        local localCharacter = LocalPlayer.Character
-        if not localCharacter or not localCharacter:FindFirstChild("Head") or not targetCharacter then
+        if not targetCharacter or not targetCharacter.Parent then
             return false
         end
 
-        local characterName, wallCombo = getGodModeWallCombo()
-        if not characterName or not wallCombo then return false end
+        local abilityRemote = RemoteCache.AbilitiesRemote
+        local combatRemote = RemoteCache.CombatRemote
+        if not abilityRemote or not combatRemote then
+            return false
+        end
 
-        local actionNumber = "Action" .. math.random(1000, 9999)
+        local localData = SharedRuntime:GetCharacterData(LocalPlayer)
+        if not localData or not localData.Character
+            or not localData.Root
+            or SharedRuntime:GetCharacterHealth(localData) <= 0 then
+            return false
+        end
+
+        local _, wallCombo, abilityString = getGodModeWallCombo()
+        if not wallCombo then
+            return false
+        end
+
+        local actionNumber = "Action" .. tostring(math.random(1000, 9999))
         local randomId = math.random(100000, 999999)
-        local payload = {
-            HitboxCFrames = { nil },
-            BestHitCharacter = targetCharacter,
-            HitCharacters = { targetCharacter },
-            Ignore = { [actionNumber] = { targetCharacter } },
-            DeathInfo = {},
-            Actions = { [actionNumber] = {} },
-            HitInfo = {
-                Blocked = false,
-                IsFacing = true,
-                IsInFront = true,
-            },
-            BlockedCharacters = {},
-            ServerTime = tick(),
-            FromCFrame = nil,
-        }
+
+        SharedHitCharacters[1] = targetCharacter
+        SharedIgnoreList[1] = targetCharacter
+        SharedPayload.BestHitCharacter = targetCharacter
+        SharedPayload.ServerTime = tick()
+
+        table.clear(SharedPayload.Ignore)
+        SharedPayload.Ignore[actionNumber] = SharedIgnoreList
+
+        table.clear(SharedPayload.Actions)
+        SharedPayload.Actions[actionNumber] = EmptyTable
 
         local success = RunWithIdentity(5, function()
-            RemoteCache.AbilitiesRemote:FireServer(wallCombo, randomId)
-            RemoteCache.CombatRemote:FireServer(
+            abilityRemote:FireServer(wallCombo, randomId)
+            combatRemote:FireServer(
                 wallCombo,
-                "Characters:" .. characterName .. ":WallCombo",
+                abilityString,
                 1,
                 randomId,
-                payload,
+                SharedPayload,
                 actionNumber
             )
         end)
         return success == true
     end
 
-    local function getUltimateBum()
-        local characters = workspace:FindFirstChild("Characters")
-        local npcs = characters and characters:FindFirstChild("NPCs")
-        local target = npcs and npcs:FindFirstChild("The Ultimate Bum")
-        return target and target:IsA("Model") and target or nil
-    end
-
     local function setGodModeMethod1(enabled)
-        GodModeState.Method1Enabled = enabled
-        if not enabled or GodModeState.Method1Thread then return end
-
-        GodModeState.Method1Thread = task.spawn(function()
-            while GodModeState.Method1Enabled do
-                pcall(applyGodModeToCharacter, getUltimateBum())
-                task.wait(1)
-            end
-            GodModeState.Method1Thread = nil
-        end)
+        GodModeState.Method1Enabled = enabled == true
+        if GodModeState.Method1Enabled then
+            applyGodModeToCharacter(getUltimateBum())
+            SharedRuntime:AddJob("GodModeMethod1", "Heartbeat", 1, function()
+                if not GodModeState.Method1Enabled then return end
+                applyGodModeToCharacter(getUltimateBum())
+            end)
+        else
+            SharedRuntime:RemoveJob("GodModeMethod1", "Heartbeat")
+        end
     end
 
     local function setGodModeMethod2(enabled)
-        GodModeState.Method2Enabled = enabled
-        if not enabled or GodModeState.Method2Thread then return end
-
-        GodModeState.Method2Thread = task.spawn(function()
-            while GodModeState.Method2Enabled do
-                pcall(applyGodModeToCharacter, LocalPlayer.Character)
-                task.wait(0.01)
-            end
-            GodModeState.Method2Thread = nil
-        end)
+        GodModeState.Method2Enabled = enabled == true
+        if GodModeState.Method2Enabled then
+            applyGodModeToCharacter(LocalPlayer.Character)
+SharedRuntime:AddJob("GodModeMethod2", "Heartbeat", 0, function()
+                if not GodModeState.Method2Enabled then return end
+                applyGodModeToCharacter(LocalPlayer.Character)
+            end)
+        else
+            SharedRuntime:RemoveJob("GodModeMethod2", "Heartbeat")
+        end
     end
 
     Groups.RageGodMode:AddToggle("GodModeToggle", {
@@ -2092,6 +3524,13 @@ do
         Default = false,
         Callback = setGodModeMethod2,
     })
+
+    Library:OnUnload(function()
+        setGodModeMethod1(false)
+        setGodModeMethod2(false)
+        GodModeState.CachedWallCombo = nil
+        GodModeState.CachedUltimateBum = nil
+    end)
 end
 
 do
@@ -2639,46 +4078,46 @@ local LagServerToggle = Groups.RageLagServer:AddToggle("LagServerToggle", {
         LagServerConfig.LagServer = Value
         if LagServerConfig.LagServer then
             task.spawn(function()
+                local charactersFolder = RemoteCache.CharactersFolder or ReplicatedStorage:FindFirstChild("Characters")
+                local gonFolder = charactersFolder and charactersFolder:FindFirstChild("Gon")
+                local wallCombo = gonFolder and gonFolder:FindFirstChild("WallCombo")
+                local abilityRemote = RemoteCache.AbilitiesRemote
+                local combatRemote = RemoteCache.CombatRemote
+                if not wallCombo or not abilityRemote or not combatRemote then
+                    LagServerConfig.LagServer = false
+                    return
+                end
+
+                local npcNames = { "Attacking Bum", "The Ultimate Bum" }
+                local empty = {}
+                local hitCharacters = { nil }
+                local hitInfo = { IsFacing = true, IsInFront = true }
+                local fromCFrame = CFrame.new(534.693, 5.532, 79.486)
+                local abilityPos = Vector3.new(527.693, 4.532, 79.978)
+                local combatPayload = {
+                    HitboxCFrames = empty,
+                    BestHitCharacter = nil,
+                    HitCharacters = hitCharacters,
+                    Ignore = empty,
+                    DeathInfo = empty,
+                    Actions = empty,
+                    HitInfo = hitInfo,
+                    BlockedCharacters = empty,
+                    FromCFrame = fromCFrame,
+                }
+
                 while LagServerConfig.LagServer do
-                    local npcNames = {"Attacking Bum", "The Ultimate Bum"}
-                    
-                    for _, npcName in ipairs(npcNames) do
-                        local targetNPC = workspace.Characters.NPCs:FindFirstChild(npcName)
-                        if targetNPC then
-                            local combatArgs = {
-                                [1] = ReplicatedStorage.Characters.Gon.WallCombo,
-                                [2] = "Characters:Gon:WallCombo",
-                                [3] = 1,
-                                [4] = 33036,
-                                [5] = {
-                                    HitboxCFrames = {},
-                                    BestHitCharacter = targetNPC,
-                                    HitCharacters = {targetNPC},
-                                    Ignore = {},
-                                    DeathInfo = {},
-                                    Actions = {},
-                                    HitInfo = {
-                                        IsFacing = true,
-                                        IsInFront = true
-                                    },
-                                    BlockedCharacters = {},
-                                    FromCFrame = CFrame.new(534.693, 5.532, 79.486)
-                                },
-                                [6] = "Action651",
-                                [7] = 0
-                            }
-
-                            local abilityArgs = {
-                                [1] = ReplicatedStorage.Characters.Gon.WallCombo,
-                                [2] = 33036,
-                                [4] = targetNPC,
-                                [5] = Vector3.new(527.693, 4.532, 79.978)
-                            }
-
-                            pcall(function()
-                                ReplicatedStorage.Remotes.Abilities.Ability:FireServer(unpack(abilityArgs))
-                                ReplicatedStorage.Remotes.Combat.Action:FireServer(unpack(combatArgs))
-                            end)
+                    local wsCharacters = workspace:FindFirstChild("Characters")
+                    local npcs = wsCharacters and wsCharacters:FindFirstChild("NPCs")
+                    if npcs then
+                        for _, npcName in ipairs(npcNames) do
+                            local targetNPC = npcs:FindFirstChild(npcName)
+                            if targetNPC then
+                                hitCharacters[1] = targetNPC
+                                combatPayload.BestHitCharacter = targetNPC
+                                pcall(abilityRemote.FireServer, abilityRemote, wallCombo, 33036, nil, targetNPC, abilityPos)
+                                pcall(combatRemote.FireServer, combatRemote, wallCombo, "Characters:Gon:WallCombo", 1, 33036, combatPayload, "Action651", 0)
+                            end
                         end
                     end
 
@@ -2716,6 +4155,10 @@ do
     local function stopServerLagV3()
         ServerLagV3State.Enabled = false
         ServerLagV3State.Generation = ServerLagV3State.Generation + 1
+        if ServerLagV3State.Thread then
+            pcall(task.cancel, ServerLagV3State.Thread)
+            ServerLagV3State.Thread = nil
+        end
         local generation = ServerLagV3State.Generation
         local savedCFrame = ServerLagV3State.SavedCFrame
         ServerLagV3State.SavedCFrame = nil
@@ -4330,6 +5773,7 @@ local WallComboConfig = {
     WallComboIgnoreFriends = false,
     WallComboDelay = 0.016,
     LastWallComboExecution = 0,
+    WallComboBurst = 5,
 }
 
 local function ensureWallComboModules()
@@ -4360,29 +5804,25 @@ local function ensureWallComboModules()
         and WallComboConfig.coreModule ~= nil
 end
 
+local WallComboAbilityCache = {}
+
 local function WC_GetCurrentCharacter()
-    local success, result = pcall(function()
-        return LocalPlayer.Data.Character.Value
-    end)
-    
-    if success and result then
-        return result
-    end
-    return "Unknown"
+    return SharedRuntime:GetLocalCharacterName() or "Unknown"
 end
 
-local function WC_HasWallCombo(characterName)
-    local success, result = pcall(function()
-        local charactersFolder = ReplicatedStorage:WaitForChild("Characters")
-        if not charactersFolder:FindFirstChild(characterName) then
-            return false
-        end
-        
-        local characterFolder = charactersFolder[characterName]
-        return characterFolder:FindFirstChild("WallCombo") ~= nil
-    end)
-    
-    return success and result
+local function WC_GetAbilityObject(characterName)
+    local cached = WallComboAbilityCache[characterName]
+    if cached and cached.Parent then
+        return cached
+    end
+
+    local charactersFolder = RemoteCache.CharactersFolder or ReplicatedStorage:FindFirstChild("Characters")
+    local characterFolder = charactersFolder and charactersFolder:FindFirstChild(characterName)
+    local wallCombo = characterFolder and characterFolder:FindFirstChild("WallCombo")
+    if wallCombo then
+        WallComboAbilityCache[characterName] = wallCombo
+    end
+    return wallCombo
 end
 
 local function WC_GenerateActionID()
@@ -4401,7 +5841,7 @@ local function WC_FindNearestPlayer()
     SharedRuntime:ForEachAliveTarget(function(player, _, distance)
         if distance < shortestDistance
             and not (WallComboConfig.WallComboIgnoreFriends
-                and LocalPlayer:IsFriendsWith(player.UserId)) then
+                and isCachedFriend(player)) then
             shortestDistance = distance
             nearestPlayer = player
         end
@@ -4436,23 +5876,24 @@ end
 
 local function wallcomboMethod1()
     local currentCharacter = WC_GetCurrentCharacter()
-    
-    if not WC_HasWallCombo(currentCharacter) then
+    local abilityObject = WC_GetAbilityObject(currentCharacter)
+    local abilityRemote = RemoteCache.AbilitiesRemote
+    local combatRemote = RemoteCache.CombatRemote
+    if not abilityObject or not abilityRemote or not combatRemote then
         return false
     end
-    
+
     local targetPlayer = WC_FindNearestPlayer()
-    if not targetPlayer or not targetPlayer.Character then
+    local targetChar = targetPlayer and targetPlayer.Character
+    local targetRoot = targetChar and targetChar:FindFirstChild("HumanoidRootPart")
+    if not targetChar or not targetRoot then
         return false
     end
-    
+
     local localChar = LocalPlayer.Character
     if not localChar then return false end
-    
+
     local success = pcall(function()
-        local abilityObject = ReplicatedStorage:WaitForChild("Characters"):WaitForChild(currentCharacter):WaitForChild("WallCombo")
-        local abilityRemote = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("Abilities"):WaitForChild("Ability")
-        local combatRemote = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("Combat"):WaitForChild("Action")
         
         local actionId = WC_GenerateActionID()
         local serverTime = tick()
@@ -4553,7 +5994,7 @@ local function wallcomboMethod1()
                 Actions = {
                     ActionNumber1 = {
                         [targetPlayer.Name] = {
-                            StartCFrameStr = tostring(CFrame.new(targetPlayer.Character.HumanoidRootPart.Position)),
+                            StartCFrameStr = tostring(CFrame.new(targetRoot.Position)),
                             ImpulseVelocity = Vector3.new(-67499, 150000, 307),
                             AbilityName = "组合墙",
                             RotVelocityStr = "0.000000,0.000000,-0.000000",
@@ -4593,7 +6034,7 @@ local function wallcomboMethod2()
     if res then
         if WallComboConfig.WallComboIgnoreFriends then
             local targetPlayer = Players:GetPlayerFromCharacter(res)
-            if targetPlayer and LocalPlayer:IsFriendsWith(targetPlayer.UserId) then
+            if targetPlayer and isCachedFriend(targetPlayer) then
                 return
             end
         end
@@ -4610,16 +6051,21 @@ local executeWallCombo = function()
     if not WallComboConfig.WallComboEnabled then return end
 
     local now = os.clock()
-    if now - WallComboConfig.LastWallComboExecution < WallComboConfig.WallComboDelay then
+    if WallComboConfig.WallComboDelay > 0 and (now - WallComboConfig.LastWallComboExecution < WallComboConfig.WallComboDelay) then
         return
     end
     WallComboConfig.LastWallComboExecution = now
 
-    RunWithIdentity(5, function()
+    CallWithIdentity(5, function()
+        local burst = math.max(1, math.floor(WallComboConfig.WallComboBurst or 1))
         if WallComboConfig.WallComboMethod == "Method 1" then
-            wallcomboMethod1()
+            for _ = 1, burst do
+                wallcomboMethod1()
+            end
         else
-            wallcomboMethod2()
+            for _ = 1, burst do
+                wallcomboMethod2()
+            end
         end
     end)
 end
@@ -4648,12 +6094,24 @@ end)
 Groups.RageWallCombo:AddSlider("WallComboSpeed", {
     Text = "组合墙速度(ms)",
     Default = 16,
-    Min = 1,
+    Min = 0,
     Max = 1000,
     Rounding = 0,
     Suffix = " ms",
     Callback = function(Value)
         WallComboConfig.WallComboDelay = Value / 1000
+    end,
+})
+
+Groups.RageWallCombo:AddSlider("WallComboBurst", {
+    Text = "组合墙单帧倍率",
+    Default = 5,
+    Min = 1,
+    Max = 50,
+    Rounding = 0,
+    Suffix = " 次/帧",
+    Callback = function(Value)
+        WallComboConfig.WallComboBurst = Value
     end,
 })
 
@@ -4715,27 +6173,113 @@ local AbilitySpamModule = {
     enabled = false,
     selectedAbility = "All",
     spamSpeed = 0.1,
-    lastSpamTime = 0,
     loopConnection = nil,
     isTransformed = false,
+    TransformConnection = nil,
+    CharacterValue = nil,
+    CharactersFolder = nil,
+    AbilityRemote = nil,
+    AbilityCanceledRemote = nil,
+    ActionRemote = nil,
+    ProjectileRemote = nil,
+    DashAbilityRemote = nil,
+    AbilityCache = {},
+    WallComboCache = {},
+    EmptyTable = {},
+    Noop = function() end,
 }
 local AbilityIgnoreFriends = false
 local Core = RemoteCache.Core or require(ReplicatedStorage:WaitForChild("Core"))
 RemoteCache.Core = RemoteCache.Core or Core
 
 function AbilitySpamModule:InitTransformTracking()
+    if self.TransformConnection then
+        self.TransformConnection:Disconnect()
+        self.TransformConnection = nil
+    end
     pcall(function()
-        self.isTransformed = LocalPlayer.Info.Transform.Value or false
-        
-        LocalPlayer.Info.Transform:GetPropertyChangedSignal("Value"):Connect(function()
-            self.isTransformed = LocalPlayer.Info.Transform.Value
-        end)
+        local info = LocalPlayer:FindFirstChild("Info")
+        local transform = info and info:FindFirstChild("Transform")
+        if transform then
+            self.isTransformed = transform.Value or false
+            self.TransformConnection = transform:GetPropertyChangedSignal("Value"):Connect(function()
+                self.isTransformed = transform.Value
+            end)
+        end
     end)
 end
 
-function AbilitySpamModule:GetAbilityPath(characterName, abilityNumber)
+function AbilitySpamModule:EnsureRemotes()
+    if not self.CharactersFolder or not self.CharactersFolder.Parent then
+        self.CharactersFolder = RemoteCache.CharactersFolder or ReplicatedStorage:FindFirstChild("Characters")
+    end
+    if not self.AbilityRemote or not self.AbilityRemote.Parent then
+        local remotes = RemoteCache.RemotesFolder or ReplicatedStorage:FindFirstChild("Remotes")
+        local abilities = remotes and remotes:FindFirstChild("Abilities")
+        local combat = remotes and remotes:FindFirstChild("Combat")
+        local character = remotes and remotes:FindFirstChild("Character")
+        self.AbilityRemote = RemoteCache.AbilitiesRemote or (abilities and abilities:FindFirstChild("Ability"))
+        self.AbilityCanceledRemote = abilities and abilities:FindFirstChild("AbilityCanceled")
+        self.ActionRemote = RemoteCache.CombatRemote or (combat and combat:FindFirstChild("Action"))
+        self.ProjectileRemote = combat and combat:FindFirstChild("Projectile")
+        self.DashAbilityRemote = character and character:FindFirstChild("DashAbility")
+    end
+    return self.CharactersFolder ~= nil
+        and self.AbilityRemote ~= nil
+        and self.ActionRemote ~= nil
+end
+
+function AbilitySpamModule:GetCurrentCharacter()
+    local charVal = self.CharacterValue
+    if not charVal or not charVal.Parent then
+        local data = LocalPlayer:FindFirstChild("Data")
+        charVal = data and data:FindFirstChild("Character")
+        self.CharacterValue = charVal
+    end
+    local value = charVal and charVal.Value
+    return value and value ~= "" and value or "Unknown"
+end
+
+function AbilitySpamModule:GetAbilityEntry(characterName, abilityNumber)
+    if not characterName or characterName == "Unknown" then return nil, nil end
     local folderName = self.isTransformed and "Ultimates" or "Abilities"
-    return ReplicatedStorage:WaitForChild("Characters"):WaitForChild(characterName):WaitForChild(folderName):WaitForChild(tostring(abilityNumber))
+    local numKey = tostring(abilityNumber)
+
+    local charCache = self.AbilityCache[characterName]
+    if not charCache then
+        charCache = {}
+        self.AbilityCache[characterName] = charCache
+    end
+    local folderCache = charCache[folderName]
+    if not folderCache then
+        folderCache = {}
+        charCache[folderName] = folderCache
+    end
+
+    local cached = folderCache[numKey]
+    if cached and cached.Instance and cached.Instance.Parent then
+        return cached.Instance, cached.String
+    end
+
+    local charactersFolder = self.CharactersFolder or ReplicatedStorage:FindFirstChild("Characters")
+    local characterFolder = charactersFolder and charactersFolder:FindFirstChild(characterName)
+    local abilitiesFolder = characterFolder and characterFolder:FindFirstChild(folderName)
+    local abilityInstance = abilitiesFolder and abilitiesFolder:FindFirstChild(numKey)
+    if not abilityInstance then
+        return nil, nil
+    end
+
+    local abilityString = characterName .. ":" .. folderName .. ":" .. numKey
+    folderCache[numKey] = {
+        Instance = abilityInstance,
+        String = abilityString,
+    }
+    return abilityInstance, abilityString
+end
+
+function AbilitySpamModule:GetAbilityPath(characterName, abilityNumber)
+    local abilityInstance = self:GetAbilityEntry(characterName, abilityNumber)
+    return abilityInstance
 end
 
 function AbilitySpamModule:ReplaceAbilityString(str)
@@ -4745,97 +6289,92 @@ function AbilitySpamModule:ReplaceAbilityString(str)
     return str
 end
 
-function AbilitySpamModule:GetCurrentCharacter()
-    local success, result = pcall(function()
-        return LocalPlayer.Data.Character.Value
-    end)
-    
-    if success and result then
-        return result
+function AbilitySpamModule:HasAbilities(characterName, abilityNumber)
+    if abilityNumber == "All" then
+        return self:GetAbilityEntry(characterName, 1) ~= nil
+            and self:GetAbilityEntry(characterName, 2) ~= nil
+            and self:GetAbilityEntry(characterName, 3) ~= nil
+            and self:GetAbilityEntry(characterName, 4) ~= nil
     end
-    return "Unknown"
+    return self:GetAbilityEntry(characterName, abilityNumber) ~= nil
 end
 
-function AbilitySpamModule:HasAbilities(characterName, abilityNumber)
-    local success, result = pcall(function()
-        local charactersFolder = ReplicatedStorage:WaitForChild("Characters")
-        
-        if not charactersFolder:FindFirstChild(characterName) then
-            return false
-        end
-        
-        local characterFolder = charactersFolder[characterName]
-        local folderName = self.isTransformed and "Ultimates" or "Abilities"
-        local abilitiesFolder = characterFolder:FindFirstChild(folderName)
-        
-        if not abilitiesFolder then
-            return false
-        end
-        
-        if abilityNumber == "All" then
-            return abilitiesFolder:FindFirstChild("1") and 
-                   abilitiesFolder:FindFirstChild("2") and 
-                   abilitiesFolder:FindFirstChild("3") and 
-                   abilitiesFolder:FindFirstChild("4")
-        else
-            return abilitiesFolder:FindFirstChild(tostring(abilityNumber)) ~= nil
-        end
-    end)
-    
-    return success and result
+function AbilitySpamModule:GetWallCombo(characterName)
+    local cached = self.WallComboCache[characterName]
+    if cached and cached.Parent then
+        return cached
+    end
+    local charactersFolder = self.CharactersFolder or ReplicatedStorage:FindFirstChild("Characters")
+    local characterFolder = charactersFolder and charactersFolder:FindFirstChild(characterName)
+    local wallCombo = characterFolder and characterFolder:FindFirstChild("WallCombo")
+    if wallCombo then
+        self.WallComboCache[characterName] = wallCombo
+    end
+    return wallCombo
 end
 
 function AbilitySpamModule:FindNearestTarget()
     local localData = SharedRuntime:GetCharacterData(LocalPlayer)
-    local character = localData and localData.Character
-    if not character then return nil end
-    
-    local humanoidRootPart = localData.Root
+    local humanoidRootPart = localData and localData.Root
     if not humanoidRootPart then return nil end
-    
+
+    local origin = humanoidRootPart.Position
     local nearestTarget = nil
-    local shortestDistance = math.huge
-    
-    SharedRuntime:ForEachAliveTarget(function(player, targetData, distance)
-        if distance < shortestDistance
-            and not (AbilityIgnoreFriends and LocalPlayer:IsFriendsWith(player.UserId)) then
-            shortestDistance = distance
-            nearestTarget = {
-                Player = player,
-                Character = targetData.Character,
-                HRP = targetData.Root
-            }
+    local shortestDistanceSq = math.huge
+
+    for index = 1, #SharedRuntime.PlayerOrder do
+        local player = SharedRuntime.PlayerOrder[index]
+        if player and player ~= LocalPlayer and player.Parent then
+            if not (AbilityIgnoreFriends and isCachedFriend(player)) then
+                local data = SharedRuntime:GetCharacterData(player)
+                local root = data and data.Root
+                if data and data.Character and root and SharedRuntime:GetCharacterHealth(data) > 0 then
+                    local offset = root.Position - origin
+                    local distSq = offset:Dot(offset)
+                    if distSq < shortestDistanceSq then
+                        shortestDistanceSq = distSq
+                        nearestTarget = {
+                            Player = player,
+                            Character = data.Character,
+                            HRP = root,
+                            Name = player.Name,
+                        }
+                    end
+                end
+            end
         end
-    end, humanoidRootPart)
-    
+    end
+
     local charactersFolder = workspace:FindFirstChild("Characters")
-    if charactersFolder then
-        local npcsFolder = charactersFolder:FindFirstChild("NPCs")
-        if npcsFolder then
-            for _, npc in pairs(npcsFolder:GetChildren()) do
-                if npc:IsA("Model") then
-                    local npcRoot = npc:FindFirstChild("HumanoidRootPart")
-                    local npcHumanoid = npc:FindFirstChild("Humanoid")
-                    
-                    if npcRoot and npcHumanoid then
-                        local health = npcHumanoid:GetAttribute("Health") or npcHumanoid.Health
-                        if health > 0 then
-                            local distance = (humanoidRootPart.Position - npcRoot.Position).Magnitude
-                            if distance < shortestDistance then
-                                shortestDistance = distance
-                                nearestTarget = {
-                                    Player = nil,
-                                    Character = npc,
-                                    HRP = npcRoot
-                                }
-                            end
+    local npcsFolder = charactersFolder and charactersFolder:FindFirstChild("NPCs")
+    if npcsFolder then
+        for _, npc in ipairs(npcsFolder:GetChildren()) do
+            if npc:IsA("Model") then
+                local npcRoot = npc:FindFirstChild("HumanoidRootPart")
+                local npcHumanoid = npc:FindFirstChildOfClass("Humanoid")
+                if npcRoot and npcHumanoid then
+                    local health = npcHumanoid:GetAttribute("Health")
+                    if typeof(health) ~= "number" then
+                        health = npcHumanoid.Health
+                    end
+                    if health > 0 then
+                        local offset = npcRoot.Position - origin
+                        local distSq = offset:Dot(offset)
+                        if distSq < shortestDistanceSq then
+                            shortestDistanceSq = distSq
+                            nearestTarget = {
+                                Player = nil,
+                                Character = npc,
+                                HRP = npcRoot,
+                                Name = npc.Name,
+                            }
                         end
                     end
                 end
             end
         end
     end
-    
+
     return nearestTarget
 end
 
@@ -4847,24 +6386,26 @@ function AbilitySpamModule:GetNearestCFrame()
     return CFrame.new(0, 0, 0)
 end
 
-function AbilitySpamModule:UseAbility1()
-    local currentCharacter = self:GetCurrentCharacter()
-    if not self:HasAbilities(currentCharacter, 1) then return false end
-    
-    local target = self:FindNearestTarget()
-    if not target then return false end
+function AbilitySpamModule:UseAbility1(target, currentCharacter)
+    if not self:EnsureRemotes() then return false end
+    currentCharacter = currentCharacter or self:GetCurrentCharacter()
+    local abilityPath, abilityString = self:GetAbilityEntry(currentCharacter, 1)
+    if not abilityPath then return false end
+
+    target = target or self:FindNearestTarget()
+    if not target or not target.HRP or not target.HRP.Parent then return false end
 
     local targetCharacter = target.Character
     local targetCFrame = target.HRP.CFrame
-    local targetPlayer = target.Player
-    
-    local abilityPath = self:GetAbilityPath(currentCharacter, 1)
-    local abilityString = self:ReplaceAbilityString(currentCharacter..":Abilities:1")
-    
-    pcall(function()
-        ReplicatedStorage.Remotes.Abilities.Ability:FireServer(abilityPath, 9000000)
-        
-        ReplicatedStorage.Remotes.Combat.Action:FireServer(
+    local targetCFrameStr = tostring(targetCFrame)
+    local targetName = target.Name or (target.Player and target.Player.Name) or targetCharacter.Name
+    local empty = self.EmptyTable
+    local serverTime = tick()
+
+    CallWithIdentity(5, function()
+        self.AbilityRemote:FireServer(abilityPath, 9000000)
+
+        self.ActionRemote:FireServer(
             abilityPath,
             abilityString,
             1,
@@ -4873,20 +6414,19 @@ function AbilitySpamModule:UseAbility1()
                 HitboxCFrames = {targetCFrame, targetCFrame},
                 BestHitCharacter = targetCharacter,
                 HitCharacters = {targetCharacter},
-                Ignore = {},
-                DeathInfo = {},
-                BlockedCharacters = {},
+                Ignore = empty,
+                DeathInfo = empty,
+                BlockedCharacters = empty,
                 HitInfo = {IsFacing = false, IsInFront = true, GetUp = false},
-                ServerTime = tick(),
-                Actions = {},
-                FromCFrame = targetCFrame
+                ServerTime = serverTime,
+                Actions = empty,
+                FromCFrame = targetCFrame,
             },
             "Action181",
             0
         )
-        
-        local targetName = targetPlayer and targetPlayer.Name or targetCharacter.Name
-        ReplicatedStorage.Remotes.Combat.Action:FireServer(
+
+        self.ActionRemote:FireServer(
             abilityPath,
             abilityString,
             2,
@@ -4895,15 +6435,15 @@ function AbilitySpamModule:UseAbility1()
                 HitboxCFrames = {targetCFrame},
                 BestHitCharacter = targetCharacter,
                 HitCharacters = {targetCharacter},
-                Ignore = {},
-                DeathInfo = {},
-                BlockedCharacters = {},
+                Ignore = empty,
+                DeathInfo = empty,
+                BlockedCharacters = empty,
                 HitInfo = {IsFacing = true, GetUp = false, IsInFront = true, Blocked = false},
-                ServerTime = tick(),
+                ServerTime = serverTime,
                 Actions = {
                     ActionNumber1 = {
                         [targetName] = {
-                            StartCFrameStr = tostring(targetCFrame),
+                            StartCFrameStr = targetCFrameStr,
                             ImpulseVelocity = Vector3.new(146848, 100000, -30590),
                             AbilityName = "1",
                             RotVelocityStr = "0,0,0",
@@ -4911,60 +6451,66 @@ function AbilitySpamModule:UseAbility1()
                             Duration = 2,
                             RotImpulseVelocity = Vector3.new(-1862, -1429, 1704),
                             Seed = math.random(1, 1000000),
-                            LookVectorStr = "0.978985,0,-0.203931"
-                        }
-                    }
+                            LookVectorStr = "0.978985,0,-0.203931",
+                        },
+                    },
                 },
-                FromCFrame = targetCFrame
+                FromCFrame = targetCFrame,
             },
             "Action185"
         )
     end)
-    
+
     return true
 end
 
-function AbilitySpamModule:UseAbility2()
-    local currentCharacter = self:GetCurrentCharacter()
-    if not self:HasAbilities(currentCharacter, 2) then return false end
-    
-    local target = self:FindNearestTarget()
-    if not target then return false end
+function AbilitySpamModule:UseAbility2(target, currentCharacter)
+    if not self:EnsureRemotes() then return false end
+    currentCharacter = currentCharacter or self:GetCurrentCharacter()
+    local abilityPath, abilityString = self:GetAbilityEntry(currentCharacter, 2)
+    if not abilityPath then return false end
+
+    target = target or self:FindNearestTarget()
+    if not target or not target.HRP or not target.HRP.Parent then return false end
 
     local targetCharacter = target.Character
     local targetCFrame = target.HRP.CFrame
-    local targetPlayer = target.Player
-    
-    local abilityPath = self:GetAbilityPath(currentCharacter, 2)
-    local abilityString = self:ReplaceAbilityString(currentCharacter..":Abilities:2")
-    
-    pcall(function()
-        ReplicatedStorage.Remotes.Abilities.Ability:FireServer(abilityPath, 9000000)
-        
-        ReplicatedStorage.Remotes.Combat.Projectile:FireServer(
-            abilityPath,
-            abilityString,
-            1,
-            9000000,
-            {
-                FilterList = {},
-                StartCFrame = targetCFrame,
-                RunOnUpdate = function() end,
-                ServerTime = tick(),
-                RunBeforeActions = function() end
-            }
-        )
-        
-        ReplicatedStorage.Remotes.Character.DashAbility:FireServer(
-            targetCFrame,
-            abilityPath,
-            9000000,
-            1,
-            Vector3.new(0.85, 0, -0.52)
-        )
-        
-        local targetName = targetPlayer and targetPlayer.Name or targetCharacter.Name
-        ReplicatedStorage.Remotes.Combat.Action:FireServer(
+    local targetCFrameStr = tostring(targetCFrame)
+    local targetName = target.Name or (target.Player and target.Player.Name) or targetCharacter.Name
+    local empty = self.EmptyTable
+    local noop = self.Noop
+    local serverTime = tick()
+
+    CallWithIdentity(5, function()
+        self.AbilityRemote:FireServer(abilityPath, 9000000)
+
+        if self.ProjectileRemote then
+            self.ProjectileRemote:FireServer(
+                abilityPath,
+                abilityString,
+                1,
+                9000000,
+                {
+                    FilterList = empty,
+                    StartCFrame = targetCFrame,
+                    RunOnUpdate = noop,
+                    ServerTime = serverTime,
+                    RunBeforeActions = noop,
+                }
+            )
+        end
+
+        if self.DashAbilityRemote then
+            self.DashAbilityRemote:FireServer(
+                targetCFrame,
+                abilityPath,
+                9000000,
+                1,
+                Vector3.new(0.85, 0, -0.52)
+            )
+        end
+
+        self.ActionRemote:FireServer(
             abilityPath,
             abilityString,
             3,
@@ -4973,16 +6519,16 @@ function AbilitySpamModule:UseAbility2()
                 HitboxCFrames = {targetCFrame},
                 BestHitCharacter = targetCharacter,
                 HitCharacters = {targetCharacter},
-                Ignore = {},
-                DeathInfo = {},
+                Ignore = empty,
+                DeathInfo = empty,
                 RockCFrame = targetCFrame,
-                ServerTime = tick(),
+                ServerTime = serverTime,
                 HitInfo = {IsFacing = true, IsInFront = false, Blocked = false},
-                BlockedCharacters = {},
+                BlockedCharacters = empty,
                 Actions = {
                     ActionNumber1 = {
                         [targetName] = {
-                            StartCFrameStr = tostring(targetCFrame),
+                            StartCFrameStr = targetCFrameStr,
                             ImpulseVelocity = Vector3.new(0, 175000, 0),
                             AbilityName = "2",
                             RotVelocityStr = "0,0,0",
@@ -4990,38 +6536,42 @@ function AbilitySpamModule:UseAbility2()
                             Duration = 2,
                             RotImpulseVelocity = Vector3.new(9258, 8919, 6283),
                             Seed = math.random(1, 1000000),
-                            LookVectorStr = "0.835728,0,-0.549143"
-                        }
-                    }
+                            LookVectorStr = "0.835728,0,-0.549143",
+                        },
+                    },
                 },
-                FromCFrame = targetCFrame
+                FromCFrame = targetCFrame,
             },
             "Action246"
         )
     end)
-    
+
     return true
 end
 
-function AbilitySpamModule:UseAbility3()
-    local currentCharacter = self:GetCurrentCharacter()
-    if not self:HasAbilities(currentCharacter, 3) then return false end
-    
-    local target = self:FindNearestTarget()
-    if not target then return false end
+function AbilitySpamModule:UseAbility3(target, currentCharacter)
+    if not self:EnsureRemotes() then return false end
+    currentCharacter = currentCharacter or self:GetCurrentCharacter()
+    local abilityPath, abilityString = self:GetAbilityEntry(currentCharacter, 3)
+    if not abilityPath then return false end
+
+    target = target or self:FindNearestTarget()
+    if not target or not target.HRP or not target.HRP.Parent then return false end
 
     local targetCharacter = target.Character
     local targetCFrame = target.HRP.CFrame
-    local targetPlayer = target.Player
-    
-    local abilityPath = self:GetAbilityPath(currentCharacter, 3)
-    local abilityString = self:ReplaceAbilityString(currentCharacter..":Abilities:3")
-    
-    pcall(function()
-        ReplicatedStorage.Remotes.Abilities.Ability:FireServer(abilityPath, 9000000)
-        
-        local targetName = targetPlayer and targetPlayer.Name or targetCharacter.Name
-        ReplicatedStorage.Remotes.Combat.Action:FireServer(
+    local targetCFrameStr = tostring(targetCFrame)
+    local targetName = target.Name or (target.Player and target.Player.Name) or targetCharacter.Name
+    local empty = self.EmptyTable
+    local serverTime = tick()
+    local hitboxPair = {targetCFrame, targetCFrame}
+    local hitCharacters = {targetCharacter}
+    local sharedHitInfo = {IsFacing = true, GetUp = true, IsInFront = true, Blocked = false}
+
+    CallWithIdentity(5, function()
+        self.AbilityRemote:FireServer(abilityPath, 9000000)
+
+        self.ActionRemote:FireServer(
             abilityPath,
             abilityString,
             1,
@@ -5029,17 +6579,17 @@ function AbilitySpamModule:UseAbility3()
             {
                 HitboxCFrames = {targetCFrame},
                 BestHitCharacter = targetCharacter,
-                HitCharacters = {targetCharacter},
-                Ignore = {},
-                DeathInfo = {},
+                HitCharacters = hitCharacters,
+                Ignore = empty,
+                DeathInfo = empty,
                 RockCFrame = targetCFrame,
-                ServerTime = tick(),
+                ServerTime = serverTime,
                 HitInfo = {IsFacing = false, IsInFront = true, GetUp = false},
-                BlockedCharacters = {},
+                BlockedCharacters = empty,
                 Actions = {
                     ActionNumber1 = {
                         [targetName] = {
-                            StartCFrameStr = tostring(targetCFrame),
+                            StartCFrameStr = targetCFrameStr,
                             ImpulseVelocity = Vector3.new(0, 100000, 0),
                             AbilityName = "3",
                             RotVelocityStr = "0,0,0",
@@ -5049,98 +6599,91 @@ function AbilitySpamModule:UseAbility3()
                             RotImpulseVelocity = Vector3.new(-14724, 11564, -13069),
                             Seed = math.random(1, 1000000),
                             LookVectorStr = "2.228760,-0.009538,0.471676",
-                            NoRagdollCancel = true
-                        }
-                    }
+                            NoRagdollCancel = true,
+                        },
+                    },
                 },
-                FromCFrame = targetCFrame
+                FromCFrame = targetCFrame,
             },
             "Action282",
             0
         )
-        
+
         for i = 2, 5 do
-            ReplicatedStorage.Remotes.Combat.Action:FireServer(
+            self.ActionRemote:FireServer(
                 abilityPath,
                 abilityString,
                 i,
                 9000000,
                 {
-                    HitboxCFrames = {targetCFrame, targetCFrame},
+                    HitboxCFrames = hitboxPair,
                     BestHitCharacter = targetCharacter,
-                    HitCharacters = {targetCharacter},
-                    Ignore = {},
-                    DeathInfo = {},
-                    BlockedCharacters = {},
-                    HitInfo = {IsFacing = true, GetUp = true, IsInFront = true, Blocked = false},
-                    ServerTime = tick(),
-                    Actions = {},
-                    FromCFrame = targetCFrame
+                    HitCharacters = hitCharacters,
+                    Ignore = empty,
+                    DeathInfo = empty,
+                    BlockedCharacters = empty,
+                    HitInfo = sharedHitInfo,
+                    ServerTime = serverTime,
+                    Actions = empty,
+                    FromCFrame = targetCFrame,
                 },
-                "Action28"..tostring(i+1),
+                "Action28" .. tostring(i + 1),
                 0
             )
         end
     end)
-    
+
     return true
 end
 
-function AbilitySpamModule:UseAbility4()
-    local currentCharacter = self:GetCurrentCharacter()
-    if not self:HasAbilities(currentCharacter, 4) then return false end
-    
-    local target = self:FindNearestTarget()
-    if not target then return false end
+function AbilitySpamModule:UseAbility4(target, currentCharacter)
+    if not self:EnsureRemotes() then return false end
+    currentCharacter = currentCharacter or self:GetCurrentCharacter()
+    local abilityPath, abilityString = self:GetAbilityEntry(currentCharacter, 4)
+    if not abilityPath then return false end
+
+    target = target or self:FindNearestTarget()
+    if not target or not target.HRP or not target.HRP.Parent then return false end
 
     local targetCharacter = target.Character
     local targetCFrame = target.HRP.CFrame
-    local targetPlayer = target.Player
-    
-    local abilityPath = self:GetAbilityPath(currentCharacter, 4)
-    local abilityString = self:ReplaceAbilityString(currentCharacter..":Abilities:4")
-    
-    pcall(function()
-        ReplicatedStorage.Remotes.Abilities.Ability:FireServer(abilityPath, 9000000)
-        
-        local actionNumbers = {377, 380, 383, 384, 385, 387, 389}
-        local targetName = targetPlayer and targetPlayer.Name or targetCharacter.Name
-        
+    local targetCFrameStr = tostring(targetCFrame)
+    local targetName = target.Name or (target.Player and target.Player.Name) or targetCharacter.Name
+    local empty = self.EmptyTable
+    local serverTime = tick()
+    local hitboxPair = {targetCFrame, targetCFrame}
+    local hitCharacters = {targetCharacter}
+    local sharedIgnore = {ActionNumber1 = hitCharacters}
+    local sharedActions = {ActionNumber1 = empty}
+    local actionNames = {"Action377", "Action380", "Action383", "Action384", "Action385", "Action387", "Action389"}
+
+    CallWithIdentity(5, function()
+        self.AbilityRemote:FireServer(abilityPath, 9000000)
+
         for i = 1, 7 do
-            local args = {
-                abilityPath,
-                abilityString,
-                i,
-                9000000,
-                {
-                    HitboxCFrames = {targetCFrame, targetCFrame},
-                    BestHitCharacter = targetCharacter,
-                    HitCharacters = {targetCharacter},
-                    Ignore = i > 2 and {ActionNumber1 = {targetCharacter}} or {},
-                    DeathInfo = {},
-                    BlockedCharacters = {},
-                    HitInfo = {
-                        IsFacing = i == 1 or i == 2 and false or true,
-                        IsInFront = i <= 2 and true or false,
-                        Blocked = i > 2 and false or nil
-                    },
-                    ServerTime = tick(),
-                    Actions = i > 2 and {ActionNumber1 = {}} or {},
-                    FromCFrame = targetCFrame
+            local payload = {
+                HitboxCFrames = hitboxPair,
+                BestHitCharacter = targetCharacter,
+                HitCharacters = hitCharacters,
+                Ignore = i > 2 and sharedIgnore or empty,
+                DeathInfo = empty,
+                BlockedCharacters = empty,
+                HitInfo = {
+                    IsFacing = (i == 1 or i > 2),
+                    IsInFront = i <= 2,
+                    Blocked = i > 2 and false or nil,
                 },
-                "Action"..tostring(actionNumbers[i])
+                ServerTime = serverTime,
+                Actions = i > 2 and sharedActions or empty,
+                FromCFrame = targetCFrame,
             }
-            
-            if i == 2 then
-                table.insert(args, 0.1)
-            end
-            
+
             if i == 7 then
-                args[5].RockCFrame = targetCFrame
-                args[5].Actions = {
+                payload.RockCFrame = targetCFrame
+                payload.Actions = {
                     ActionNumber1 = {
                         [targetName] = {
-                            StartCFrameStr = tostring(targetCFrame),
+                            StartCFrameStr = targetCFrameStr,
                             ImpulseVelocity = Vector3.new(1901, -25000, 291),
                             AbilityName = "4",
                             RotVelocityStr = "0,0,0",
@@ -5148,64 +6691,80 @@ function AbilitySpamModule:UseAbility4()
                             Duration = 2,
                             RotImpulseVelocity = Vector3.new(5868, -6649, -7414),
                             Seed = math.random(1, 1000000),
-                            LookVectorStr = "0.988493,0,0.151268"
-                        }
-                    }
+                            LookVectorStr = "0.988493,0,0.151268",
+                        },
+                    },
                 }
             end
-            
-            ReplicatedStorage.Remotes.Combat.Action:FireServer(unpack(args))
+
+            if i == 2 then
+                self.ActionRemote:FireServer(abilityPath, abilityString, i, 9000000, payload, actionNames[i], 0.1)
+            else
+                self.ActionRemote:FireServer(abilityPath, abilityString, i, 9000000, payload, actionNames[i])
+            end
         end
     end)
-    
+
     return true
 end
 
-function AbilitySpamModule:UseAllAbilities()
-    self:UseAbility1()
-    task.wait(0.01)
-    self:UseAbility2()
-    task.wait(0.01)
-    self:UseAbility3()
-    task.wait(0.01)
-    self:UseAbility4()
+function AbilitySpamModule:UseAllAbilities(target, currentCharacter)
+    currentCharacter = currentCharacter or self:GetCurrentCharacter()
+    target = target or self:FindNearestTarget()
+    if not target then return false end
+
+    self:UseAbility1(target, currentCharacter)
+    if not self.enabled then return true end
+    self:UseAbility2(target, currentCharacter)
+    if not self.enabled then return true end
+    self:UseAbility3(target, currentCharacter)
+    if not self.enabled then return true end
+    self:UseAbility4(target, currentCharacter)
+    return true
 end
 
 function AbilitySpamModule:Start()
     if self.loopConnection then return end
-    
+
     self.enabled = true
-    
     self.loopConnection = task.spawn(function()
         while self.enabled do
-            local currentTime = tick()
-            
-            if currentTime - self.lastSpamTime >= self.spamSpeed then
-                self.lastSpamTime = currentTime
-                
-                if self.selectedAbility == "All" then
-                    self:UseAllAbilities()
-                elseif self.selectedAbility == "1 Ability" then
-                    self:UseAbility1()
-                elseif self.selectedAbility == "2 Ability" then
-                    self:UseAbility2()
-                elseif self.selectedAbility == "3 Ability" then
-                    self:UseAbility3()
-                elseif self.selectedAbility == "4 Ability" then
-                    self:UseAbility4()
+            local started = os.clock()
+            local localData = SharedRuntime:GetCharacterData(LocalPlayer)
+            local isAlive = localData and localData.Root and SharedRuntime:GetCharacterHealth(localData) > 0
+
+            if isAlive and self:EnsureRemotes() then
+                local currentChar = self:GetCurrentCharacter()
+                local target = self:FindNearestTarget()
+                if target then
+                    local fired = false
+                    if self.selectedAbility == "All" then
+                        fired = self:UseAllAbilities(target, currentChar)
+                    elseif self.selectedAbility == "1 Ability" then
+                        fired = self:UseAbility1(target, currentChar)
+                    elseif self.selectedAbility == "2 Ability" then
+                        fired = self:UseAbility2(target, currentChar)
+                    elseif self.selectedAbility == "3 Ability" then
+                        fired = self:UseAbility3(target, currentChar)
+                    elseif self.selectedAbility == "4 Ability" then
+                        fired = self:UseAbility4(target, currentChar)
+                    end
+
+                    if fired and self.AbilityCanceledRemote then
+                        local wallCombo = self:GetWallCombo(currentChar)
+                        if wallCombo then
+                            CallWithIdentity(5, function()
+                                self.AbilityCanceledRemote:FireServer(wallCombo)
+                            end)
+                        end
+                    end
                 end
-                
-                task.wait(0.01)
-                pcall(function()
-                    local currentChar = self:GetCurrentCharacter()
-                    ReplicatedStorage.Remotes.Abilities.AbilityCanceled:FireServer(
-                        ReplicatedStorage.Characters:WaitForChild(currentChar):WaitForChild("WallCombo")
-                    )
-                end)
             end
-            
-            task.wait(0.01)
+
+            local remaining = (tonumber(self.spamSpeed) or 0.1) - (os.clock() - started)
+            task.wait(math.max(remaining, 0.005))
         end
+        self.loopConnection = nil
     end)
 end
 
@@ -5222,10 +6781,18 @@ function AbilitySpamModule:SetAbility(ability)
 end
 
 function AbilitySpamModule:SetSpeed(speed)
-    self.spamSpeed = speed
+    self.spamSpeed = math.max(tonumber(speed) or 0.001, 0.001)
 end
 
 AbilitySpamModule:InitTransformTracking()
+
+Library:OnUnload(function()
+    AbilitySpamModule:Stop()
+    if AbilitySpamModule.TransformConnection then
+        AbilitySpamModule.TransformConnection:Disconnect()
+        AbilitySpamModule.TransformConnection = nil
+    end
+end)
 
 local AbilityToggle = Groups.RageSpamAbility:AddToggle("SpamAbilityToggle", {
     Text = "延迟攻击",
@@ -5433,15 +7000,6 @@ local function connectRespawnCharacter(character)
     end)
 
     restoreDeathPosition(character)
-end
-
-local function resetCharacterForced()
-    local character = LocalPlayer.Character
-    if not character then return end
-    if RespawnRuntime.ReturnToDeathPosition then
-        RespawnRuntime.SavedCFrame = captureRespawnPosition(character, true)
-    end
-    requestCharacterRespawn(character)
 end
 
 if LocalPlayer.Character then
@@ -5777,7 +7335,7 @@ ServerHopConfig.historyPath = "EltonsHub/server_hop_history.json"
 ServerHopConfig.visited = {}
 pcall(function()
     if isfile(ServerHopConfig.historyPath) then
-        local saved = game:GetService("HttpService"):JSONDecode(readfile(ServerHopConfig.historyPath))
+        local saved = HttpService:JSONDecode(readfile(ServerHopConfig.historyPath))
         if type(saved) == "table" then ServerHopConfig.visited = saved end
     end
 end)
@@ -5792,7 +7350,7 @@ ServerHopConfig.remember = function(code)
     ServerHopConfig.visited[code] = now
     pcall(function()
         if not isfolder("EltonsHub") then makefolder("EltonsHub") end
-        writefile(ServerHopConfig.historyPath, game:GetService("HttpService"):JSONEncode(ServerHopConfig.visited))
+        writefile(ServerHopConfig.historyPath, HttpService:JSONEncode(ServerHopConfig.visited))
     end)
 end
 
@@ -5906,198 +7464,36 @@ local ServerHopToggle = Groups.FarmServerHop:AddToggle("ServerHopToggle", {
     end
 })
 
-    Players.PlayerAdded:Connect(function(player)
+    Library:GiveSignal(Players.PlayerAdded:Connect(function()
         task.wait(1)
         PlayerDropdown:SetValues(getPlayerList())
-    end)
+    end))
 
-    Players.PlayerRemoving:Connect(function(player)
+    Library:GiveSignal(Players.PlayerRemoving:Connect(function(player)
         if selectedFarmPlayer == player then
             selectedFarmPlayer = nil
         end
         PlayerDropdown:SetValues(getPlayerList())
+    end))
+
+    Library:OnUnload(function()
+        farmLoopEnabled = false
+        SharedRuntime:RemoveJob("FarmLoopTeleport", "Heartbeat")
+        autoFarmEnabled = false
+        if autoFarmThread then
+            pcall(task.cancel, autoFarmThread)
+            autoFarmThread = nil
+        end
+        removeAutoFarmStabilizer()
+        ServerHopConfig.serverHopEnabled = false
+        if ServerHopConfig.serverHopThread then
+            pcall(task.cancel, ServerHopConfig.serverHopThread)
+            ServerHopConfig.serverHopThread = nil
+        end
     end)
 end
  -- ========== COSMETICS TAB ==========
 -- ========== MISC TAB ==========
-local PotatoMode = {
-    Enabled = false,
-    Generation = 0,
-    WorkspaceConnection = nil,
-    LightingConnection = nil,
-    Saved = setmetatable({}, { __mode = "k" }),
-    TrackedEffects = setmetatable({}, { __mode = "k" }),
-    QualityLevel = nil,
-}
-
-local function potatoSet(instance, property, value)
-    local saved = PotatoMode.Saved[instance]
-    if not saved then
-        saved = {}
-        PotatoMode.Saved[instance] = saved
-    end
-    if saved[property] == nil then
-        local success, original = pcall(function() return instance[property] end)
-        if not success then return end
-        saved[property] = original
-    end
-    pcall(function() instance[property] = value end)
-end
-
-local function applyPotatoInstance(instance)
-    if not PotatoMode.Enabled or not instance then return end
-
-    if instance:IsA("ParticleEmitter") then
-        PotatoMode.TrackedEffects[instance] = true
-        potatoSet(instance, "Enabled", false)
-        potatoSet(instance, "Rate", 0)
-        potatoSet(instance, "Lifetime", NumberRange.new(0))
-    elseif instance:IsA("Trail") then
-        PotatoMode.TrackedEffects[instance] = true
-        potatoSet(instance, "Enabled", false)
-        potatoSet(instance, "Lifetime", 0)
-    elseif instance:IsA("Beam") then
-        PotatoMode.TrackedEffects[instance] = true
-        potatoSet(instance, "Enabled", false)
-        potatoSet(instance, "Segments", 1)
-    elseif instance:IsA("Smoke")
-        or instance:IsA("Fire")
-        or instance:IsA("Sparkles") then
-        PotatoMode.TrackedEffects[instance] = true
-        potatoSet(instance, "Enabled", false)
-    elseif instance:IsA("PointLight")
-        or instance:IsA("SpotLight")
-        or instance:IsA("SurfaceLight") then
-        PotatoMode.TrackedEffects[instance] = true
-        potatoSet(instance, "Enabled", false)
-        potatoSet(instance, "Shadows", false)
-    elseif instance:IsA("Sound") then
-        PotatoMode.TrackedEffects[instance] = true
-        potatoSet(instance, "Volume", 0)
-        potatoSet(instance, "Playing", false)
-    elseif instance:IsA("Explosion") then
-        PotatoMode.TrackedEffects[instance] = true
-        potatoSet(instance, "Visible", false)
-        potatoSet(instance, "BlastPressure", 0)
-        potatoSet(instance, "BlastRadius", 0)
-    elseif instance:IsA("Highlight") then
-        PotatoMode.TrackedEffects[instance] = true
-        potatoSet(instance, "Enabled", false)
-    elseif instance:IsA("PostEffect") then
-        PotatoMode.TrackedEffects[instance] = true
-        potatoSet(instance, "Enabled", false)
-    elseif instance:IsA("Atmosphere") then
-        potatoSet(instance, "Density", 0)
-        potatoSet(instance, "Haze", 0)
-        potatoSet(instance, "Glare", 0)
-    elseif instance:IsA("Clouds") then
-        potatoSet(instance, "Density", 0)
-        potatoSet(instance, "Cover", 0)
-    elseif instance:IsA("Decal") or instance:IsA("Texture") then
-        potatoSet(instance, "Transparency", 1)
-    elseif instance:IsA("SurfaceAppearance") then
-        potatoSet(instance, "ColorMap", "")
-        potatoSet(instance, "MetalnessMap", "")
-        potatoSet(instance, "NormalMap", "")
-        potatoSet(instance, "RoughnessMap", "")
-    elseif instance:IsA("SpecialMesh") then
-        potatoSet(instance, "TextureId", "")
-    elseif instance:IsA("BasePart") then
-        potatoSet(instance, "CastShadow", false)
-        potatoSet(instance, "Material", Enum.Material.SmoothPlastic)
-        potatoSet(instance, "Reflectance", 0)
-        if instance:IsA("MeshPart") then
-            potatoSet(instance, "RenderFidelity", Enum.RenderFidelity.Performance)
-            potatoSet(instance, "TextureID", "")
-        end
-    end
-end
-
-local function restorePotatoMode()
-    PotatoMode.Generation += 1
-    if PotatoMode.WorkspaceConnection then
-        PotatoMode.WorkspaceConnection:Disconnect()
-        PotatoMode.WorkspaceConnection = nil
-    end
-    if PotatoMode.LightingConnection then
-        PotatoMode.LightingConnection:Disconnect()
-        PotatoMode.LightingConnection = nil
-    end
-
-    for instance, properties in pairs(PotatoMode.Saved) do
-        if instance and instance.Parent then
-            for property, original in pairs(properties) do
-                pcall(function() instance[property] = original end)
-            end
-        end
-    end
-    PotatoMode.Saved = setmetatable({}, { __mode = "k" })
-    PotatoMode.TrackedEffects = setmetatable({}, { __mode = "k" })
-
-    if PotatoMode.QualityLevel ~= nil then
-        pcall(function() settings().Rendering.QualityLevel = PotatoMode.QualityLevel end)
-        PotatoMode.QualityLevel = nil
-    end
-end
-
-local function setPotatoMode(enabled)
-    if PotatoMode.Enabled == enabled then return end
-    PotatoMode.Enabled = enabled
-    PotatoMode.Generation += 1
-    local generation = PotatoMode.Generation
-
-    if not enabled then
-        restorePotatoMode()
-        return
-    end
-
-    pcall(function()
-        PotatoMode.QualityLevel = settings().Rendering.QualityLevel
-        settings().Rendering.QualityLevel = Enum.QualityLevel.Level01
-    end)
-    potatoSet(Lighting, "GlobalShadows", false)
-    potatoSet(Lighting, "EnvironmentDiffuseScale", 0)
-    potatoSet(Lighting, "EnvironmentSpecularScale", 0)
-    potatoSet(Lighting, "FogEnd", 1000000)
-    potatoSet(Lighting, "ShadowSoftness", 0)
-
-    local terrain = workspace:FindFirstChildOfClass("Terrain")
-    if terrain then
-        potatoSet(terrain, "Decoration", false)
-        potatoSet(terrain, "WaterWaveSize", 0)
-        potatoSet(terrain, "WaterWaveSpeed", 0)
-        potatoSet(terrain, "WaterReflectance", 0)
-        potatoSet(terrain, "WaterTransparency", 1)
-    end
-
-    PotatoMode.WorkspaceConnection = workspace.DescendantAdded:Connect(applyPotatoInstance)
-    PotatoMode.LightingConnection = Lighting.DescendantAdded:Connect(applyPotatoInstance)
-
-    task.spawn(function()
-        local descendants = workspace:GetDescendants()
-        for index, instance in ipairs(descendants) do
-            if not PotatoMode.Enabled or PotatoMode.Generation ~= generation then return end
-            applyPotatoInstance(instance)
-            if index % 150 == 0 then task.wait() end
-        end
-        for _, instance in ipairs(Lighting:GetDescendants()) do
-            if not PotatoMode.Enabled or PotatoMode.Generation ~= generation then return end
-            applyPotatoInstance(instance)
-        end
-
-        while PotatoMode.Enabled and PotatoMode.Generation == generation do
-            for instance in pairs(PotatoMode.TrackedEffects) do
-                if instance.Parent then
-                    applyPotatoInstance(instance)
-                else
-                    PotatoMode.TrackedEffects[instance] = nil
-                end
-            end
-            task.wait(1)
-        end
-    end)
-end
-
 local InfiniteYieldPotatoApplied = false
 local InfiniteYieldPotatoConnection = nil
 
@@ -6116,10 +7512,10 @@ local function applyInfiniteYieldPotatoMode()
     Lighting.GlobalShadows = false
     Lighting.FogEnd = 9e9
     Lighting.FogStart = 9e9
-    settings().Rendering.QualityLevel = 1
+    pcall(function() settings().Rendering.QualityLevel = 1 end)
 
     task.spawn(function()
-        for index, instance in pairs(game:GetDescendants()) do
+        for index, instance in ipairs(workspace:GetDescendants()) do
             if instance:IsA("BasePart") then
                 instance.CastShadow = false
                 instance.Material = Enum.Material.Plastic
@@ -6152,8 +7548,7 @@ local function applyInfiniteYieldPotatoMode()
     end)
 
     InfiniteYieldPotatoConnection = workspace.DescendantAdded:Connect(function(child)
-        task.spawn(function()
-            RunService.Heartbeat:Wait()
+        task.defer(function()
             if not child.Parent then return end
 
             if child:IsA("ForceField")
@@ -6161,13 +7556,20 @@ local function applyInfiniteYieldPotatoMode()
                 or child:IsA("Smoke")
                 or child:IsA("Fire")
                 or child:IsA("Beam") then
-                child:Destroy()
+                pcall(child.Destroy, child)
             elseif child:IsA("BasePart") then
                 child.CastShadow = false
             end
         end)
     end)
 end
+
+Library:OnUnload(function()
+    if InfiniteYieldPotatoConnection then
+        InfiniteYieldPotatoConnection:Disconnect()
+        InfiniteYieldPotatoConnection = nil
+    end
+end)
 
 Groups.MiscGeneral:AddButton("土豆模式", applyInfiniteYieldPotatoMode)
 
@@ -6928,6 +8330,11 @@ MenuGroup:AddButton("卸载脚本", function()
 end)
 
 Library:OnUnload(function()
+    LagServerConfig.LagServer = false
+    WallComboConfig.WallComboEnabled = false
+    pcall(function()
+        RunService:UnbindFromRenderStep(WallComboConfig.renderConnectionName)
+    end)
     KillAuraConfig.KillAuraEnabled = false
     stopKillAuraAttack()
     stopKillAuraRange()
@@ -6957,13 +8364,13 @@ SaveManager:SetIgnoreIndexes({ "MenuKeybind", "AutoLoadScript" })
 ThemeManager:SetFolder("EltonsHub/Ultimate Battlegrounds1")
 SaveManager:SetFolder("EltonsHub/Saves/Ultimate Battlegrounds1")
 ThemeManager:SetDefaultTheme("Material")
-SaveManager:BuildConfigSection(TabPages.Settings)
 ThemeManager:ApplyToTab(TabPages.Settings)
+SaveManager:BuildConfigSection(TabPages.Settings)
 TabPages.Rage:Show()
 SaveManager:LoadAutoloadConfig()
 if Library.Toggles.AutoLoadScript then
     Library.Toggles.AutoLoadScript:SetValue(readAutoLoadState())
 end
 if IsMobileDevice and Options.LibraryDPIScale then
-    Options.LibraryDPIScale:SetValue("65%")
+    Options.LibraryDPIScale:SetValue("75%")
 end
