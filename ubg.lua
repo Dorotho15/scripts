@@ -7338,7 +7338,7 @@ do
     end
 
     local function enableAutoFarmKillAura()
-        if KillAuraConfig.KillAuraEnabled then return end
+        if KillAuraConfig.KillAuraEnabled or KillAuraConfig.KillAuraV2Enabled then return end
         autoFarmOwnsKillAura = true
         KillAuraToggle:SetValue(true)
     end
@@ -7488,7 +7488,7 @@ local AutoFarmToggle = Groups.FarmAutoFarm:AddToggle("AutoFarmToggle", {
             autoFarmThread = task.spawn(function()
                 while autoFarmEnabled do
                     updateAutoFarmStabilizer()
-                    if not KillAuraConfig.KillAuraEnabled then
+                    if not KillAuraConfig.KillAuraEnabled and not KillAuraConfig.KillAuraV2Enabled then
                         enableAutoFarmKillAura()
                     end
 
