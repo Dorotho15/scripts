@@ -1853,6 +1853,7 @@ local Groups = {
     RageAntiLag = TabPages.Rage:AddGroupbox({ Side = "Right", Name = "防止服务器滞后", PopOut = false }),
     RageWallCombo = TabPages.Rage:AddGroupbox({ Side = "Left", Name = "组合墙", PopOut = false }),
     RageSpamAbility = TabPages.Rage:AddGroupbox({ Side = "Right", Name = "延迟/重复攻击", PopOut = false }),
+    RageOmega = TabPages.Rage:AddGroupbox({ Side = "Left", Name = "终极狂暴攻击 (全引擎合击)", PopOut = false }),
     FarmPlayerTeleport = TabPages.Farm:AddGroupbox({ Side = "Left", Name = "传送服务器玩家", PopOut = false }),
     FarmAutoFarm = TabPages.Farm:AddGroupbox({ Side = "Right", Name = "杀戮全图", PopOut = false }),
     FarmServerHop = TabPages.Farm:AddGroupbox({ Side = "Left", Name = "自动切换服务器", PopOut = false }),
@@ -1860,10 +1861,11 @@ local Groups = {
     MiscESP = TabPages.Misc:AddGroupbox({ Side = "Right", Name = "ESP设置", PopOut = false }),
 }
 
+local SettingsFolder = ReplicatedStorage:WaitForChild("Settings", 5)
 local Folders = {
-    Toggles = ReplicatedStorage:WaitForChild("Settings"):WaitForChild("Toggles"),
-    Multipliers = ReplicatedStorage:WaitForChild("Settings"):WaitForChild("Multipliers"),
-    Cooldowns = ReplicatedStorage:WaitForChild("Settings"):WaitForChild("Cooldowns")
+    Toggles = SettingsFolder and SettingsFolder:WaitForChild("Toggles", 5) or nil,
+    Multipliers = SettingsFolder and SettingsFolder:WaitForChild("Multipliers", 5) or nil,
+    Cooldowns = SettingsFolder and SettingsFolder:WaitForChild("Cooldowns", 5) or nil,
 }
 
 local KillAuraConfig = {
@@ -1874,8 +1876,13 @@ local KillAuraConfig = {
     KillAuraV2Distance = 67.5,
     TargetSelection = "Closest",
     IgnoreFriends = false,
+    IgnoreTeammates = true,
     IgnoreDeadPlayers = true,
     BypassStateChecks = false,
+    PauseWhenControlled = true,
+    SkipBlocking = false,
+    AutoEscapeActive = false,
+    Whitelist = {},
     KillAuraLoop = nil,
     AttackLoop = nil,
     FriendCache = {},
@@ -2427,6 +2434,41 @@ local function stopKillAuraRangeVisual()
 end
 
 
+local function isRankedTeammate(player)
+    if not KillAuraConfig.IgnoreTeammates or not player or player == LocalPlayer then
+        return false
+    end
+
+    if LocalPlayer.Team ~= nil and player.Team == LocalPlayer.Team then
+        return true
+    end
+    if not LocalPlayer.Neutral and not player.Neutral and LocalPlayer.TeamColor == player.TeamColor then
+        return true
+    end
+
+    local localChar = LocalPlayer.Character
+    local targetChar = player.Character
+    for _, attr in ipairs({ "Team", "Party", "Squad", "MatchTeam", "Side" }) do
+        local lpAttr = player:GetAttribute(attr) or (targetChar and targetChar:GetAttribute(attr))
+        local myAttr = LocalPlayer:GetAttribute(attr) or (localChar and localChar:GetAttribute(attr))
+        if myAttr ~= nil and lpAttr ~= nil and myAttr == lpAttr then
+            return true
+        end
+    end
+
+    local myData = LocalPlayer:FindFirstChild("Data")
+    local tpData = player:FindFirstChild("Data")
+    if myData and tpData then
+        local myTeamVal = myData:FindFirstChild("Team")
+        local tpTeamVal = tpData:FindFirstChild("Team")
+        if myTeamVal and tpTeamVal and myTeamVal.Value ~= nil and myTeamVal.Value ~= "" and myTeamVal.Value == tpTeamVal.Value then
+            return true
+        end
+    end
+
+    return false
+end
+
 local function isCachedFriend(player)
     local userId = player.UserId
     local cached = KillAuraConfig.FriendCache[userId]
@@ -2485,8 +2527,17 @@ local function isValidKillAuraTarget(player, targetData, character, localPositio
             and not targetCharacter:GetAttribute("Grabbing")
     end
 
+    if KillAuraConfig.SkipBlocking and (
+        targetCharacter:GetAttribute("Blocking") == true
+        or targetCharacter:GetAttribute("Block") == true
+    ) then
+        return false
+    end
+
     if (KillAuraConfig.IgnoreDeadPlayers and health <= 0)
         or not validState
+        or isRankedTeammate(player)
+        or (KillAuraConfig.Whitelist and KillAuraConfig.Whitelist[player.Name])
         or (KillAuraConfig.IgnoreFriends and isCachedFriend(player)) then
         return false
     end
@@ -2518,7 +2569,16 @@ local function refreshKillAuraTargets(character, localPosition, maximumDistanceS
             else
                 local offset = targetData.Root.Position - localPosition
                 local distanceSquared = offset:Dot(offset)
-                local metric = selection == "最低的" and health or distanceSquared
+                local metric
+                if selection == "最低的" then
+                    metric = health
+                elseif selection == "近距残血" then
+                    local _, maxHealth = getKillAuraHealth(targetData.Humanoid)
+                    local ratio = maxHealth > 0 and math.clamp(health / maxHealth, 0.05, 1) or 1
+                    metric = distanceSquared * (ratio <= 0.3 and ratio * 0.5 or ratio)
+                else
+                    metric = distanceSquared
+                end
                 if metric < bestMetric then
                     bestMetric = metric
                     bestTarget = { Player = player, Data = targetData }
@@ -2543,7 +2603,14 @@ local function executeKillAuraAttack()
     local character = localData and localData.Character
     local localRoot = localData and localData.Root
     local humanoid = localData and localData.Humanoid
-    if not localRoot or not humanoid or humanoid.Health <= 0 then return end
+    if not character or not localRoot or not humanoid or humanoid.Health <= 0 then return end
+    if KillAuraConfig.PauseWhenControlled and (
+        character:GetAttribute("Ragdoll") ~= nil
+        or character:GetAttribute("Grabbed") ~= nil
+        or character:GetAttribute("Cutscene") ~= nil
+    ) then
+        return
+    end
 
     local characterName = SharedRuntime:GetLocalCharacterName()
     local characterFolder = characterName
@@ -2602,7 +2669,7 @@ local function startKillAuraAttack()
     KillAuraConfig.LastTargetRefresh = 0
     KillAuraConfig.AttackLoop = task.spawn(function()
         while KillAuraConfig.KillAuraEnabled do
-            executeKillAuraAttack()
+            pcall(executeKillAuraAttack)
             task.wait(KillAuraConfig.KillAuraInterval)
         end
         KillAuraConfig.AttackLoop = nil
@@ -3108,7 +3175,7 @@ local KillAuraToggle = Groups.RageKillAura:AddToggle("KillAuraToggle", {
 
 Groups.RageKillAura:AddDropdown("KillAuraTargetSelection", {
     Text = "目标选择",
-    Values = { "Closest", "最低的", "全范围" },
+    Values = { "Closest", "最低的", "全范围", "近距残血" },
     Multi = false,
     Default = 1,
     Callback = function(Value)
@@ -3150,6 +3217,14 @@ Groups.RageKillAura:AddToggle("IgnoreFriendsToggle", {
     end
 })
 
+Groups.RageKillAura:AddToggle("IgnoreTeammatesToggle", {
+    Text = "忽略排位队友 (2v2)",
+    Default = true,
+    Callback = function(Value)
+        KillAuraConfig.IgnoreTeammates = Value == true
+    end,
+})
+
 Groups.RageKillAura:AddToggle("IgnoreDeadPlayerToggle", {
     Text = "忽略已死亡玩家",
     Default = true,
@@ -3163,6 +3238,22 @@ Groups.RageKillAura:AddToggle("BypassStateChecksToggle", {
     Default = false,
     Callback = function(Value)
         KillAuraConfig.BypassStateChecks = Value
+    end,
+})
+
+Groups.RageKillAura:AddToggle("PauseWhenControlledToggle", {
+    Text = "受控/倒地时暂停发包",
+    Default = true,
+    Callback = function(Value)
+        KillAuraConfig.PauseWhenControlled = Value
+    end,
+})
+
+Groups.RageKillAura:AddToggle("SkipBlockingToggle", {
+    Text = "跳过正在格挡的目标",
+    Default = false,
+    Callback = function(Value)
+        KillAuraConfig.SkipBlocking = Value
     end,
 })
 
@@ -3250,7 +3341,16 @@ do
                 else
                     local offset = targetData.Root.Position - rootPosition
                     local distanceSquared = offset:Dot(offset)
-                    local metric = selection == "最低的" and health or distanceSquared
+                    local metric
+                    if selection == "最低的" then
+                        metric = health
+                    elseif selection == "近距残血" then
+                        local _, maxHealth = getKillAuraHealth(targetData.Humanoid)
+                        local ratio = maxHealth > 0 and math.clamp(health / maxHealth, 0.05, 1) or 1
+                        metric = distanceSquared * (ratio <= 0.3 and ratio * 0.5 or ratio)
+                    else
+                        metric = distanceSquared
+                    end
                     if metric < bestMetric then
                         bestMetric = metric
                         bestTarget = entry
@@ -3461,14 +3561,25 @@ do
         self.Thread = task.spawn(function()
             while runtime.Enabled do
                 local started = os.clock()
-                local targets = runtime:GetTargets()
-                for index = 1, #targets do
-                    local entry = targets[index]
-                    if runtime:IsTargetValid(entry.Player, entry.Data) then
-                        runtime:Attack(entry.Target, entry.Data)
+                pcall(function()
+                    local localData = SharedRuntime:GetCharacterData(LocalPlayer)
+                    local localChar = localData and localData.Character
+                    if KillAuraConfig.PauseWhenControlled and localChar and (
+                        localChar:GetAttribute("Ragdoll") ~= nil
+                        or localChar:GetAttribute("Grabbed") ~= nil
+                        or localChar:GetAttribute("Cutscene") ~= nil
+                    ) then
+                        return
                     end
-                end
-                task.wait(math.max(runtime.Delay - (os.clock() - started), 0))
+                    local targets = runtime:GetTargets()
+                    for index = 1, #targets do
+                        local entry = targets[index]
+                        if runtime:IsTargetValid(entry.Player, entry.Data) then
+                            runtime:Attack(entry.Target, entry.Data)
+                        end
+                    end
+                end)
+                task.wait(math.max(runtime.Delay - (os.clock() - started), 0.005))
             end
             runtime.Thread = nil
         end)
@@ -3486,6 +3597,10 @@ do
         self.CurrentTargetPlayer = nil
         table.clear(self.CurrentTargets)
         self.CachedSelection = nil
+    end
+
+    KillAuraConfig.V2Attack = function(target, targetData)
+        return runtime:Attack(target, targetData)
     end
 
     Groups.RageKillAura:AddToggle("KillAuraV2Toggle", {
@@ -3518,6 +3633,18 @@ do
         end,
     })
 
+    Groups.RageKillAura:AddSlider("KillAuraV2Delay", {
+        Text = "杀戮光环 V2 间隔(ms)",
+        Default = 30,
+        Min = 10,
+        Max = 200,
+        Rounding = 0,
+        Suffix = " ms",
+        Callback = function(value)
+            runtime.Delay = math.max((tonumber(value) or 30) / 1000, 0.01)
+        end,
+    })
+
     Library:OnUnload(function()
         runtime:Stop()
     end)
@@ -3547,11 +3674,16 @@ do
     local GodModeState = {
         Method1Enabled = false,
         Method2Enabled = false,
+        V3Enabled = false,
+        V3AntiLock = true,
+        V3LastDash = 0,
+        Interval = 0.2,
         CharacterValue = nil,
         CachedCharacterName = nil,
         CachedWallCombo = nil,
         CachedAbilityString = nil,
         CachedUltimateBum = nil,
+        RespawnConn = nil,
     }
 
     local EmptyTable = {}
@@ -3617,10 +3749,21 @@ do
 
         local characters = workspace:FindFirstChild("Characters")
         local npcs = characters and characters:FindFirstChild("NPCs")
-        local target = npcs and npcs:FindFirstChild("The Ultimate Bum")
-        if target and target:IsA("Model") then
-            GodModeState.CachedUltimateBum = target
-            return target
+        if npcs then
+            local target = npcs:FindFirstChild("The Ultimate Bum")
+                or npcs:FindFirstChild("Attacking Bum")
+            if not target then
+                for _, child in ipairs(npcs:GetChildren()) do
+                    if child:IsA("Model") and child:FindFirstChildOfClass("Humanoid") then
+                        target = child
+                        break
+                    end
+                end
+            end
+            if target and target:IsA("Model") then
+                GodModeState.CachedUltimateBum = target
+                return target
+            end
         end
 
         GodModeState.CachedUltimateBum = nil
@@ -3678,13 +3821,17 @@ do
         return success == true
     end
 
+    local function getGodMode1Target()
+        return getUltimateBum() or LocalPlayer.Character
+    end
+
     local function setGodModeMethod1(enabled)
         GodModeState.Method1Enabled = enabled == true
         if GodModeState.Method1Enabled then
-            applyGodModeToCharacter(getUltimateBum())
-            SharedRuntime:AddJob("GodModeMethod1", "Heartbeat", 1, function()
+            applyGodModeToCharacter(getGodMode1Target())
+            SharedRuntime:AddJob("GodModeMethod1", "Heartbeat", GodModeState.Interval, function()
                 if not GodModeState.Method1Enabled then return end
-                applyGodModeToCharacter(getUltimateBum())
+                pcall(applyGodModeToCharacter, getGodMode1Target())
             end)
         else
             SharedRuntime:RemoveJob("GodModeMethod1", "Heartbeat")
@@ -3695,30 +3842,159 @@ do
         GodModeState.Method2Enabled = enabled == true
         if GodModeState.Method2Enabled then
             applyGodModeToCharacter(LocalPlayer.Character)
-SharedRuntime:AddJob("GodModeMethod2", "Heartbeat", 0, function()
+            SharedRuntime:AddJob("GodModeMethod2", "Heartbeat", GodModeState.Interval, function()
                 if not GodModeState.Method2Enabled then return end
-                applyGodModeToCharacter(LocalPlayer.Character)
+                pcall(applyGodModeToCharacter, LocalPlayer.Character)
             end)
         else
             SharedRuntime:RemoveJob("GodModeMethod2", "Heartbeat")
         end
     end
 
+    local function runGodModeV3Step()
+        if not GodModeState.V3Enabled then return end
+        local localData = SharedRuntime:GetCharacterData(LocalPlayer)
+        local char = localData and localData.Character
+        local root = localData and localData.Root
+        local hum = localData and localData.Humanoid
+        if not char or not root or not hum then return end
+
+        -- 1. Zero-interval WallCombo state sync (Self + NPC if available)
+        pcall(applyGodModeToCharacter, char)
+        local bum = getUltimateBum()
+        if bum then
+            pcall(applyGodModeToCharacter, bum)
+        end
+
+        -- 2. Anti-Void & Anti-Knockback velocity clamp
+        local voidFloor = workspace.FallenPartsDestroyHeight + 25
+        local vel = root.AssemblyLinearVelocity
+        if root.Position.Y < voidFloor or vel.Magnitude > 220 then
+            local safeCF = SharedRuntime.LastSafeCFrame or CFrame.new(root.Position.X, 50, root.Position.Z)
+            root.CFrame = safeCF + Vector3.new(0, 3, 0)
+            root.AssemblyLinearVelocity = Vector3.zero
+            root.AssemblyAngularVelocity = Vector3.zero
+        elseif root.Position.Y > voidFloor + 5 and hum.FloorMaterial ~= Enum.Material.Air then
+            SharedRuntime.LastSafeCFrame = root.CFrame
+        end
+
+        -- 3. Anti-Grab / Ragdoll / External Force Guard
+        local isGrabbed = char:GetAttribute("Grabbed") ~= nil
+            or char:GetAttribute("Victim") ~= nil
+            or char:GetAttribute("Ragdoll") ~= nil
+        if isGrabbed then
+            root.AssemblyLinearVelocity = Vector3.zero
+            root.AssemblyAngularVelocity = Vector3.zero
+            for _, inst in ipairs(root:GetChildren()) do
+                if inst:IsA("LinearVelocity") or inst:IsA("BodyVelocity")
+                    or inst:IsA("AlignPosition") or inst:IsA("BodyPosition") then
+                    pcall(inst.Destroy, inst)
+                end
+            end
+            local now = os.clock()
+            local remoteLib = RemoteCache.RemoteLibrary
+            if remoteLib and type(remoteLib.Send) == "function" and (now - GodModeState.V3LastDash >= 0.15) then
+                GodModeState.V3LastDash = now
+                pcall(remoteLib.Send, "Dash", root.CFrame, "L", 1)
+            end
+        end
+    end
+
+    local function setGodModeV3(enabled)
+        GodModeState.V3Enabled = enabled == true
+        if GodModeState.V3Enabled then
+            if GodModeState.V3AntiLock and type(SharedRuntime.SetInvisible) == "function" then
+                pcall(SharedRuntime.SetInvisible, true)
+            end
+            runGodModeV3Step()
+            SharedRuntime:AddJob("GodModeV3", "Heartbeat", 0, runGodModeV3Step)
+        else
+            SharedRuntime:RemoveJob("GodModeV3", "Heartbeat")
+            local invisToggle = Library.Toggles and Library.Toggles.InvisibilityToggle
+            if type(SharedRuntime.SetInvisible) == "function" and not (invisToggle and invisToggle.Value == true) then
+                pcall(SharedRuntime.SetInvisible, false)
+            end
+        end
+    end
+
+    GodModeState.RespawnConn = LocalPlayer.CharacterAdded:Connect(function()
+        GodModeState.CachedCharacterName = nil
+        GodModeState.CachedWallCombo = nil
+        if GodModeState.Method1Enabled or GodModeState.Method2Enabled or GodModeState.V3Enabled then
+            task.delay(0.2, function()
+                if GodModeState.Method1Enabled then
+                    pcall(applyGodModeToCharacter, getGodMode1Target())
+                end
+                if GodModeState.Method2Enabled then
+                    pcall(applyGodModeToCharacter, LocalPlayer.Character)
+                end
+                if GodModeState.V3Enabled then
+                    pcall(runGodModeV3Step)
+                end
+            end)
+        end
+    end)
+
     Groups.RageGodMode:AddToggle("GodModeToggle", {
-        Text = "上帝模式 1",
+        Text = "上帝模式 1 (NPC同步)",
         Default = false,
         Callback = setGodModeMethod1,
     })
 
     Groups.RageGodMode:AddToggle("AutoTargetToggle", {
-        Text = "上帝模式 2",
+        Text = "上帝模式 2 (自身同步)",
         Default = false,
         Callback = setGodModeMethod2,
+    })
+
+    Groups.RageGodMode:AddToggle("GodModeV3Toggle", {
+        Text = "上帝模式 V3 (0间隔全防护)",
+        Default = false,
+        Callback = setGodModeV3,
+    })
+
+    Groups.RageGodMode:AddToggle("GodModeV3AntiLockToggle", {
+        Text = "V3 联动防锁定 (坐标下沉)",
+        Default = true,
+        Callback = function(Value)
+            GodModeState.V3AntiLock = Value == true
+            if GodModeState.V3Enabled and type(SharedRuntime.SetInvisible) == "function" then
+                local invisToggle = Library.Toggles and Library.Toggles.InvisibilityToggle
+                if GodModeState.V3AntiLock then
+                    pcall(SharedRuntime.SetInvisible, true)
+                elseif not (invisToggle and invisToggle.Value == true) then
+                    pcall(SharedRuntime.SetInvisible, false)
+                end
+            end
+        end,
+    })
+
+    Groups.RageGodMode:AddSlider("GodModeInterval", {
+        Text = "上帝模式刷新间隔(ms)",
+        Default = 200,
+        Min = 50,
+        Max = 1000,
+        Rounding = 0,
+        Suffix = " ms",
+        Callback = function(Value)
+            GodModeState.Interval = math.max((tonumber(Value) or 200) / 1000, 0.05)
+            if GodModeState.Method1Enabled then
+                setGodModeMethod1(true)
+            end
+            if GodModeState.Method2Enabled then
+                setGodModeMethod2(true)
+            end
+        end,
     })
 
     Library:OnUnload(function()
         setGodModeMethod1(false)
         setGodModeMethod2(false)
+        setGodModeV3(false)
+        if GodModeState.RespawnConn then
+            GodModeState.RespawnConn:Disconnect()
+            GodModeState.RespawnConn = nil
+        end
         GodModeState.CachedWallCombo = nil
         GodModeState.CachedUltimateBum = nil
     end)
@@ -3766,7 +4042,7 @@ do
                 return originalProcess(victim, ragdollData, attacker, ...)
             end
 
-            local ragdollPower = multipliers:FindFirstChild("RagdollPower")
+            local ragdollPower = (multipliers and multipliers:FindFirstChild("RagdollPower"))
             if not ragdollPower then
                 return originalProcess(victim, ragdollData, attacker, ...)
             end
@@ -3808,7 +4084,7 @@ do
         Default = false,
         Callback = function(value)
             VoidKillState.Enabled = value == true
-            local ragdollPower = multipliers:FindFirstChild("RagdollPower")
+            local ragdollPower = (multipliers and multipliers:FindFirstChild("RagdollPower"))
             if ragdollPower and ragdollPower.Value >= 1e12 then
                 ragdollPower.Value = VoidKillState.NormalPower
             elseif ragdollPower then
@@ -3824,7 +4100,7 @@ do
     Library:OnUnload(function()
         VoidKillState.Enabled = false
         VoidKillState.RestoreGeneration += 1
-        local ragdollPower = multipliers:FindFirstChild("RagdollPower")
+        local ragdollPower = (multipliers and multipliers:FindFirstChild("RagdollPower"))
         if ragdollPower and ragdollPower.Value >= 1e12 then
             ragdollPower.Value = VoidKillState.NormalPower
         end
@@ -3882,6 +4158,15 @@ do
         ["rbxassetid://15853335966"] = true,
         ["rbxassetid://17561546657"] = true,
     }
+    local CustomCounterAnimations = {}
+
+    local function parseCustomCounterIds(raw)
+        table.clear(CustomCounterAnimations)
+        for token in string.gmatch(tostring(raw or ""), "[^,%s]+") do
+            local normalized = token:match("^rbxassetid://") and token or ("rbxassetid://" .. token)
+            CustomCounterAnimations[normalized] = true
+        end
+    end
 
     local function hookCounterCharacter(character, player)
         local humanoid = character:FindFirstChildOfClass("Humanoid")
@@ -3891,7 +4176,7 @@ do
         local connection = humanoid.AnimationPlayed:Connect(function(track)
             if not state.antiCounterEnabled then return end
             local animationId = track.Animation and track.Animation.AnimationId
-            if animationId and CounterAnimations[animationId] then
+            if animationId and (CounterAnimations[animationId] or CustomCounterAnimations[animationId]) then
                 state.countering[player] = true
                 local stoppedConnection
                 stoppedConnection = track.Stopped:Connect(function()
@@ -3924,6 +4209,15 @@ do
             end)
         end)
     end
+
+    Groups.RageCombat:AddInput("CustomCounterIdsInput", {
+        Text = "自定义反击动画ID (逗号分隔)",
+        Default = "",
+        Placeholder = "例如: 15853335966,17561546657",
+        Callback = function(Value)
+            parseCustomCounterIds(Value)
+        end,
+    })
 
     Groups.RageCombat:AddToggle("AntiCounterToggle", {
         Text = "防伪",
@@ -4007,6 +4301,7 @@ do
     local function getBringTargets()
         local targets = table.create(math.max(#SharedRuntime.PlayerOrder - 1, 0))
         SharedRuntime:ForEachAliveTarget(function(player, data)
+            if isRankedTeammate(player) then return end
             if BringAllConfig.TargetMode == "All"
                 or BringAllConfig.SelectedPlayers[player.Name] == true then
                 targets[#targets + 1] = data.Character
@@ -4915,6 +5210,8 @@ do
         end)
         return true
     end
+
+    SharedRuntime.SetInvisible = setInvisibleEnabled
 
     FakeLagController = {
         Start = startFakeLag,
@@ -5974,6 +6271,7 @@ local WallComboConfig = {
     WallComboDelay = 0.016,
     LastWallComboExecution = 0,
     WallComboBurst = 5,
+    WallComboRange = 67.5,
 }
 
 local function ensureWallComboModules()
@@ -6032,21 +6330,49 @@ end
 
 local function WC_FindNearestPlayer()
     local localData = SharedRuntime:GetCharacterData(LocalPlayer)
+    local localChar = localData and localData.Character
     local humanoidRootPart = localData and localData.Root
-    if not humanoidRootPart then return nil end
-    
+    if not localChar or not humanoidRootPart then return nil end
+
     local nearestPlayer = nil
     local shortestDistance = math.huge
-    
-    SharedRuntime:ForEachAliveTarget(function(player, _, distance)
-        if distance < shortestDistance
-            and not (WallComboConfig.WallComboIgnoreFriends
-                and isCachedFriend(player)) then
-            shortestDistance = distance
-            nearestPlayer = player
+    local maxDist = tonumber(WallComboConfig.WallComboRange) or 67.5
+
+    SharedRuntime:ForEachAliveTarget(function(player, targetData, distance)
+        if distance >= shortestDistance then return end
+        if isRankedTeammate(player) then return end
+        if WallComboConfig.WallComboIgnoreFriends and isCachedFriend(player) then return end
+        if KillAuraConfig.Whitelist and KillAuraConfig.Whitelist[player.Name] then return end
+
+        local targetChar = targetData and targetData.Character
+        if not targetChar then return end
+
+        if KillAuraConfig.SkipBlocking and (
+            targetChar:GetAttribute("Blocking") == true
+            or targetChar:GetAttribute("Block") == true
+        ) then
+            return
         end
-    end, humanoidRootPart, 50)
-    
+
+        if not KillAuraConfig.BypassStateChecks then
+            local targetCutscene = targetChar:GetAttribute("Cutscene")
+            local sameCutscene = targetCutscene == nil or targetCutscene == localChar:GetAttribute("Cutscene")
+            local grabbedBy = targetChar:GetAttribute("Grabbed")
+            local victimOf = targetChar:GetAttribute("Victim")
+            if targetChar:GetAttribute("Ignore")
+                or targetChar:GetAttribute("Invincible")
+                or targetChar:GetAttribute("Grabbing")
+                or not sameCutscene
+                or (grabbedBy and grabbedBy ~= localChar.Name)
+                or (victimOf and victimOf ~= localChar.Name) then
+                return
+            end
+        end
+
+        shortestDistance = distance
+        nearestPlayer = player
+    end, humanoidRootPart, maxDist)
+
     return nearestPlayer
 end
 
@@ -6230,7 +6556,8 @@ local function wallcomboMethod2()
     local char = LocalPlayer.Data.Character
     local chars = ReplicatedStorage.Characters
 
-    local res = WallComboConfig.coreModule.Get("Combat","Hit").Box(nil, character, {Size = Vector3.new(50,50,50)})
+    local r = tonumber(WallComboConfig.WallComboRange) or 50
+    local res = WallComboConfig.coreModule.Get("Combat","Hit").Box(nil, character, {Size = Vector3.new(r, r, r)})
     if res then
         if WallComboConfig.WallComboIgnoreFriends then
             local targetPlayer = Players:GetPlayerFromCharacter(res)
@@ -6256,17 +6583,30 @@ local executeWallCombo = function()
     end
     WallComboConfig.LastWallComboExecution = now
 
-    CallWithIdentity(5, function()
-        local burst = math.max(1, math.floor(WallComboConfig.WallComboBurst or 1))
-        if WallComboConfig.WallComboMethod == "Method 1" then
-            for _ = 1, burst do
-                wallcomboMethod1()
+    local localData = SharedRuntime:GetCharacterData(LocalPlayer)
+    local localChar = localData and localData.Character
+    if not localChar or SharedRuntime:GetCharacterHealth(localData) <= 0 then return end
+    if KillAuraConfig.PauseWhenControlled and (
+        localChar:GetAttribute("Ragdoll") ~= nil
+        or localChar:GetAttribute("Grabbed") ~= nil
+        or localChar:GetAttribute("Cutscene") ~= nil
+    ) then
+        return
+    end
+
+    pcall(function()
+        CallWithIdentity(5, function()
+            local burst = math.max(1, math.floor(WallComboConfig.WallComboBurst or 1))
+            if WallComboConfig.WallComboMethod == "Method 1" then
+                for _ = 1, burst do
+                    wallcomboMethod1()
+                end
+            else
+                for _ = 1, burst do
+                    wallcomboMethod2()
+                end
             end
-        else
-            for _ = 1, burst do
-                wallcomboMethod2()
-            end
-        end
+        end)
     end)
 end
 
@@ -6312,6 +6652,18 @@ Groups.RageWallCombo:AddSlider("WallComboBurst", {
     Suffix = " 次/帧",
     Callback = function(Value)
         WallComboConfig.WallComboBurst = Value
+    end,
+})
+
+Groups.RageWallCombo:AddSlider("WallComboRange", {
+    Text = "组合墙范围",
+    Default = 67.5,
+    Min = 10,
+    Max = 200,
+    Rounding = 1,
+    Suffix = " studs",
+    Callback = function(Value)
+        WallComboConfig.WallComboRange = tonumber(Value) or 67.5
     end,
 })
 
@@ -6373,6 +6725,9 @@ local AbilitySpamModule = {
     enabled = false,
     selectedAbility = "All",
     spamSpeed = 0.1,
+    maxRange = 100,
+    burstCount = 1,
+    includeNPCs = false,
     loopConnection = nil,
     isTransformed = false,
     TransformConnection = nil,
@@ -6515,59 +6870,89 @@ end
 
 function AbilitySpamModule:FindNearestTarget()
     local localData = SharedRuntime:GetCharacterData(LocalPlayer)
+    local localChar = localData and localData.Character
     local humanoidRootPart = localData and localData.Root
-    if not humanoidRootPart then return nil end
+    if not localChar or not humanoidRootPart then return nil end
 
     local origin = humanoidRootPart.Position
     local nearestTarget = nil
-    local shortestDistanceSq = math.huge
+    local maxRange = tonumber(self.maxRange) or 100
+    local shortestDistanceSq = maxRange * maxRange
 
     for index = 1, #SharedRuntime.PlayerOrder do
         local player = SharedRuntime.PlayerOrder[index]
         if player and player ~= LocalPlayer and player.Parent then
-            if not (AbilityIgnoreFriends and isCachedFriend(player)) then
+            if not isRankedTeammate(player)
+                and not (AbilityIgnoreFriends and isCachedFriend(player))
+                and not (KillAuraConfig.Whitelist and KillAuraConfig.Whitelist[player.Name]) then
                 local data = SharedRuntime:GetCharacterData(player)
+                local targetChar = data and data.Character
                 local root = data and data.Root
-                if data and data.Character and root and SharedRuntime:GetCharacterHealth(data) > 0 then
-                    local offset = root.Position - origin
-                    local distSq = offset:Dot(offset)
-                    if distSq < shortestDistanceSq then
-                        shortestDistanceSq = distSq
-                        nearestTarget = {
-                            Player = player,
-                            Character = data.Character,
-                            HRP = root,
-                            Name = player.Name,
-                        }
+                if targetChar and root and SharedRuntime:GetCharacterHealth(data) > 0 then
+                    local stateOk = true
+                    if KillAuraConfig.SkipBlocking and (
+                        targetChar:GetAttribute("Blocking") == true
+                        or targetChar:GetAttribute("Block") == true
+                    ) then
+                        stateOk = false
+                    elseif not KillAuraConfig.BypassStateChecks then
+                        local targetCutscene = targetChar:GetAttribute("Cutscene")
+                        local sameCutscene = targetCutscene == nil or targetCutscene == localChar:GetAttribute("Cutscene")
+                        local grabbedBy = targetChar:GetAttribute("Grabbed")
+                        local victimOf = targetChar:GetAttribute("Victim")
+                        if targetChar:GetAttribute("Ignore")
+                            or targetChar:GetAttribute("Invincible")
+                            or targetChar:GetAttribute("Grabbing")
+                            or not sameCutscene
+                            or (grabbedBy and grabbedBy ~= localChar.Name)
+                            or (victimOf and victimOf ~= localChar.Name) then
+                            stateOk = false
+                        end
+                    end
+
+                    if stateOk then
+                        local offset = root.Position - origin
+                        local distSq = offset:Dot(offset)
+                        if distSq < shortestDistanceSq then
+                            shortestDistanceSq = distSq
+                            nearestTarget = {
+                                Player = player,
+                                Character = targetChar,
+                                HRP = root,
+                                Name = player.Name,
+                            }
+                        end
                     end
                 end
             end
         end
     end
 
-    local charactersFolder = workspace:FindFirstChild("Characters")
-    local npcsFolder = charactersFolder and charactersFolder:FindFirstChild("NPCs")
-    if npcsFolder then
-        for _, npc in ipairs(npcsFolder:GetChildren()) do
-            if npc:IsA("Model") then
-                local npcRoot = npc:FindFirstChild("HumanoidRootPart")
-                local npcHumanoid = npc:FindFirstChildOfClass("Humanoid")
-                if npcRoot and npcHumanoid then
-                    local health = npcHumanoid:GetAttribute("Health")
-                    if typeof(health) ~= "number" then
-                        health = npcHumanoid.Health
-                    end
-                    if health > 0 then
-                        local offset = npcRoot.Position - origin
-                        local distSq = offset:Dot(offset)
-                        if distSq < shortestDistanceSq then
-                            shortestDistanceSq = distSq
-                            nearestTarget = {
-                                Player = nil,
-                                Character = npc,
-                                HRP = npcRoot,
-                                Name = npc.Name,
-                            }
+    if self.includeNPCs then
+        local charactersFolder = workspace:FindFirstChild("Characters")
+        local npcsFolder = charactersFolder and charactersFolder:FindFirstChild("NPCs")
+        if npcsFolder then
+            for _, npc in ipairs(npcsFolder:GetChildren()) do
+                if npc:IsA("Model") then
+                    local npcRoot = npc:FindFirstChild("HumanoidRootPart")
+                    local npcHumanoid = npc:FindFirstChildOfClass("Humanoid")
+                    if npcRoot and npcHumanoid then
+                        local health = npcHumanoid:GetAttribute("Health")
+                        if typeof(health) ~= "number" then
+                            health = npcHumanoid.Health
+                        end
+                        if health > 0 then
+                            local offset = npcRoot.Position - origin
+                            local distSq = offset:Dot(offset)
+                            if distSq < shortestDistanceSq then
+                                shortestDistanceSq = distSq
+                                nearestTarget = {
+                                    Player = nil,
+                                    Character = npc,
+                                    HRP = npcRoot,
+                                    Name = npc.Name,
+                                }
+                            end
                         end
                     end
                 end
@@ -6930,36 +7315,61 @@ function AbilitySpamModule:Start()
     self.loopConnection = task.spawn(function()
         while self.enabled do
             local started = os.clock()
-            local localData = SharedRuntime:GetCharacterData(LocalPlayer)
-            local isAlive = localData and localData.Root and SharedRuntime:GetCharacterHealth(localData) > 0
+            pcall(function()
+                local localData = SharedRuntime:GetCharacterData(LocalPlayer)
+                local localChar = localData and localData.Character
+                local isAlive = localChar and localData.Root and SharedRuntime:GetCharacterHealth(localData) > 0
+                if not isAlive then return end
+                if KillAuraConfig.PauseWhenControlled and (
+                    localChar:GetAttribute("Ragdoll") ~= nil
+                    or localChar:GetAttribute("Grabbed") ~= nil
+                    or localChar:GetAttribute("Cutscene") ~= nil
+                ) then
+                    return
+                end
 
-            if isAlive and self:EnsureRemotes() then
-                local currentChar = self:GetCurrentCharacter()
-                local target = self:FindNearestTarget()
-                if target then
-                    local fired = false
-                    if self.selectedAbility == "All" then
-                        fired = self:UseAllAbilities(target, currentChar)
-                    elseif self.selectedAbility == "1 Ability" then
-                        fired = self:UseAbility1(target, currentChar)
-                    elseif self.selectedAbility == "2 Ability" then
-                        fired = self:UseAbility2(target, currentChar)
-                    elseif self.selectedAbility == "3 Ability" then
-                        fired = self:UseAbility3(target, currentChar)
-                    elseif self.selectedAbility == "4 Ability" then
-                        fired = self:UseAbility4(target, currentChar)
-                    end
+                if self:EnsureRemotes() then
+                    local currentChar = self:GetCurrentCharacter()
+                    local target = self:FindNearestTarget()
+                    if target then
+                        local burst = math.max(1, math.floor(tonumber(self.burstCount) or 1))
+                        local fired = false
+                        for _ = 1, burst do
+                            if not self.enabled then break end
+                            if self.selectedAbility == "All" then
+                                fired = self:UseAllAbilities(target, currentChar) or fired
+                            elseif self.selectedAbility == "1 Ability" then
+                                fired = self:UseAbility1(target, currentChar) or fired
+                            elseif self.selectedAbility == "2 Ability" then
+                                fired = self:UseAbility2(target, currentChar) or fired
+                            elseif self.selectedAbility == "3 Ability" then
+                                fired = self:UseAbility3(target, currentChar) or fired
+                            elseif self.selectedAbility == "4 Ability" then
+                                fired = self:UseAbility4(target, currentChar) or fired
+                            end
+                        end
 
-                    if fired and self.AbilityCanceledRemote then
-                        local wallCombo = self:GetWallCombo(currentChar)
-                        if wallCombo then
+                        if fired and self.AbilityCanceledRemote then
+                            local wallCombo = self:GetWallCombo(currentChar)
                             CallWithIdentity(5, function()
-                                self.AbilityCanceledRemote:FireServer(wallCombo)
+                                if self.selectedAbility == "All" then
+                                    for idx = 1, 4 do
+                                        local ab = self:GetAbilityPath(currentChar, idx)
+                                        if ab then self.AbilityCanceledRemote:FireServer(ab) end
+                                    end
+                                else
+                                    local num = tonumber(tostring(self.selectedAbility):match("^(%d+)"))
+                                    local ab = num and self:GetAbilityPath(currentChar, num)
+                                    if ab then self.AbilityCanceledRemote:FireServer(ab) end
+                                end
+                                if wallCombo then
+                                    self.AbilityCanceledRemote:FireServer(wallCombo)
+                                end
                             end)
                         end
                     end
                 end
-            end
+            end)
 
             local remaining = (tonumber(self.spamSpeed) or 0.1) - (os.clock() - started)
             task.wait(math.max(remaining, 0.005))
@@ -7050,6 +7460,285 @@ Groups.RageSpamAbility:AddSlider("AbilitySpamSpeed", {
     end,
 })
 
+Groups.RageSpamAbility:AddSlider("AbilitySpamRange", {
+    Text = "延迟攻击范围",
+    Default = 100,
+    Min = 10,
+    Max = 500,
+    Rounding = 0,
+    Suffix = " studs",
+    Callback = function(Value)
+        AbilitySpamModule.maxRange = tonumber(Value) or 100
+    end,
+})
+
+Groups.RageSpamAbility:AddSlider("AbilitySpamBurst", {
+    Text = "单次连发倍率",
+    Default = 1,
+    Min = 1,
+    Max = 10,
+    Rounding = 0,
+    Suffix = " 次",
+    Callback = function(Value)
+        AbilitySpamModule.burstCount = tonumber(Value) or 1
+    end,
+})
+
+Groups.RageSpamAbility:AddToggle("AbilitySpamIncludeNPCToggle", {
+    Text = "包含攻击 NPC",
+    Default = false,
+    Callback = function(Value)
+        AbilitySpamModule.includeNPCs = Value == true
+    end,
+})
+
+do
+    local OmegaState = {
+        Enabled = false,
+        Thread = nil,
+        Range = 150,
+        Delay = 0.01,
+        Burst = 2,
+        IgnoreStates = true,
+        HitBuffer = {},
+    }
+
+    local function collectOmegaTargets(localChar, localPos, maxDistSq)
+        local list = {}
+        local nearestEntry = nil
+        local nearestDistSq = math.huge
+
+        for index = 1, #SharedRuntime.PlayerOrder do
+            local player = SharedRuntime.PlayerOrder[index]
+            if player and player ~= LocalPlayer and player.Parent then
+                if not isRankedTeammate(player)
+                    and not (KillAuraConfig.IgnoreFriends and isCachedFriend(player))
+                    and not (KillAuraConfig.Whitelist and KillAuraConfig.Whitelist[player.Name]) then
+                    local data = SharedRuntime:GetCharacterData(player)
+                    local targetChar = data and data.Character
+                    local targetRoot = data and data.Root
+                    local targetHum = data and data.Humanoid
+                    if targetChar and targetRoot and targetRoot.Parent and targetHum then
+                        local hp = getKillAuraHealth(targetHum)
+                        local alive = (not KillAuraConfig.IgnoreDeadPlayers) or (hp > 0)
+                        local stateOk = true
+                        if not OmegaState.IgnoreStates and not KillAuraConfig.BypassStateChecks then
+                            local tc = targetChar:GetAttribute("Cutscene")
+                            local sameCs = tc == nil or tc == localChar:GetAttribute("Cutscene")
+                            local gb = targetChar:GetAttribute("Grabbed")
+                            local vo = targetChar:GetAttribute("Victim")
+                            if targetChar:GetAttribute("Ignore")
+                                or targetChar:GetAttribute("Invincible")
+                                or targetChar:GetAttribute("Grabbing")
+                                or not sameCs
+                                or (gb and gb ~= localChar.Name)
+                                or (vo and vo ~= localChar.Name) then
+                                stateOk = false
+                            end
+                        end
+
+                        if alive and stateOk then
+                            local offset = targetRoot.Position - localPos
+                            local distSq = offset:Dot(offset)
+                            if distSq <= maxDistSq then
+                                local entry = {
+                                    Player = player,
+                                    Character = targetChar,
+                                    Data = data,
+                                    HRP = targetRoot,
+                                    Name = player.Name,
+                                    HP = hp,
+                                    MaxHP = targetHum:GetAttribute("MaxHealth") or targetHum.MaxHealth or 100,
+                                }
+                                list[#list + 1] = entry
+                                if distSq < nearestDistSq then
+                                    nearestDistSq = distSq
+                                    nearestEntry = entry
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+
+        return list, nearestEntry
+    end
+
+    local function runOmegaTick()
+        local localData = SharedRuntime:GetCharacterData(LocalPlayer)
+        local localChar = localData and localData.Character
+        local localRoot = localData and localData.Root
+        local localHum = localData and localData.Humanoid
+        if not localChar or not localRoot or not localHum or localHum.Health <= 0 then
+            return
+        end
+
+        local targets, nearest = collectOmegaTargets(localChar, localRoot.Position, OmegaState.Range * OmegaState.Range)
+        if #targets == 0 then return end
+
+        local charName = SharedRuntime:GetLocalCharacterName()
+        local charFolder = charName and RemoteCache.CharactersFolder and RemoteCache.CharactersFolder:FindFirstChild(charName)
+        local wallCombo = charFolder and charFolder:FindFirstChild("WallCombo")
+        local remoteLib = RemoteCache.RemoteLibrary
+
+        -- Engine A: Dash sync + WallCombo AOE 500x HitCharacters
+        if remoteLib and type(remoteLib.Send) == "function" then
+            pcall(remoteLib.Send, "Dash", localRoot.CFrame, "L", 1)
+        end
+
+        if wallCombo and RemoteCache.AbilitiesRemote and RemoteCache.CombatRemote then
+            local hitBuf = OmegaState.HitBuffer
+            table.clear(hitBuf)
+            for i = 1, #targets do
+                local t = targets[i]
+                local reps = getKillAuraRepetitions(charName, t.HP, t.MaxHP)
+                for _ = 1, reps do
+                    hitBuf[#hitBuf + 1] = t.Character
+                end
+            end
+            if #hitBuf > 0 then
+                CallWithIdentity(5, function()
+                    RemoteCache.AbilitiesRemote:FireServer(wallCombo, 69)
+                    RemoteCache.CombatRemote:FireServer(wallCombo, "", 4, 69, {
+                        BestHitCharacter = nearest and nearest.Character or nil,
+                        HitCharacters = hitBuf,
+                        Ignore = {},
+                        Actions = {},
+                    })
+                end)
+            end
+        end
+
+        -- Engine B: KillAura V2 SlamDown Instakill multi-stage on all targets
+        if type(KillAuraConfig.V2Attack) == "function" then
+            for i = 1, #targets do
+                if not OmegaState.Enabled then break end
+                pcall(KillAuraConfig.V2Attack, targets[i].Character, targets[i].Data)
+            end
+        end
+
+        -- Engine C & D: WallCombo Method 1 + AbilitySpam All (1~4) on nearest target
+        if nearest then
+            CallWithIdentity(5, function()
+                pcall(wallcomboMethod1)
+            end)
+            if AbilitySpamModule:EnsureRemotes() and charName then
+                pcall(function()
+                    AbilitySpamModule:UseAllAbilities(nearest, charName)
+                    if AbilitySpamModule.AbilityCanceledRemote then
+                        CallWithIdentity(5, function()
+                            for idx = 1, 4 do
+                                local ab = AbilitySpamModule:GetAbilityPath(charName, idx)
+                                if ab then AbilitySpamModule.AbilityCanceledRemote:FireServer(ab) end
+                            end
+                            if wallCombo then
+                                AbilitySpamModule.AbilityCanceledRemote:FireServer(wallCombo)
+                            end
+                        end)
+                    end
+                end)
+            end
+        end
+    end
+
+    local function startOmega()
+        if OmegaState.Thread then return end
+        OmegaState.Enabled = true
+        OmegaState.Thread = task.spawn(function()
+            while OmegaState.Enabled do
+                local started = os.clock()
+                local burst = math.max(1, math.floor(tonumber(OmegaState.Burst) or 1))
+                for _ = 1, burst do
+                    if not OmegaState.Enabled then break end
+                    pcall(runOmegaTick)
+                end
+                local waitTime = math.max((tonumber(OmegaState.Delay) or 0.01) - (os.clock() - started), 0.001)
+                task.wait(waitTime)
+            end
+            OmegaState.Thread = nil
+            table.clear(OmegaState.HitBuffer)
+        end)
+    end
+
+    local function stopOmega()
+        OmegaState.Enabled = false
+        if OmegaState.Thread then
+            task.cancel(OmegaState.Thread)
+            OmegaState.Thread = nil
+        end
+        table.clear(OmegaState.HitBuffer)
+    end
+
+    local OmegaToggle = Groups.RageOmega:AddToggle("OmegaOverdriveToggle", {
+        Text = "终极狂暴攻击 (四引擎合击)",
+        Default = false,
+        Callback = function(Value)
+            if Value then
+                startOmega()
+            else
+                stopOmega()
+            end
+        end,
+    })
+
+    OmegaToggle:AddKeyPicker("OmegaOverdriveBind", {
+        Text = "终极狂暴攻击按键",
+        NoUI = true,
+        Mode = "Toggle",
+        Default = "None",
+        SyncToggleState = true,
+    })
+
+    Groups.RageOmega:AddToggle("OmegaIgnoreStatesToggle", {
+        Text = "强制无视保护状态",
+        Default = true,
+        Callback = function(Value)
+            OmegaState.IgnoreStates = Value == true
+        end,
+    })
+
+    Groups.RageOmega:AddSlider("OmegaRangeSlider", {
+        Text = "狂暴攻击范围",
+        Default = 150,
+        Min = 20,
+        Max = 8000,
+        Rounding = 0,
+        Suffix = " studs",
+        Callback = function(Value)
+            OmegaState.Range = tonumber(Value) or 150
+        end,
+    })
+
+    Groups.RageOmega:AddSlider("OmegaBurstSlider", {
+        Text = "单轮合击倍率",
+        Default = 2,
+        Min = 1,
+        Max = 10,
+        Rounding = 0,
+        Suffix = " 倍",
+        Callback = function(Value)
+            OmegaState.Burst = tonumber(Value) or 2
+        end,
+    })
+
+    Groups.RageOmega:AddSlider("OmegaDelaySlider", {
+        Text = "合击间隔(ms)",
+        Default = 10,
+        Min = 0,
+        Max = 200,
+        Rounding = 0,
+        Suffix = " ms",
+        Callback = function(Value)
+            OmegaState.Delay = math.max((tonumber(Value) or 10) / 1000, 0.001)
+        end,
+    })
+
+    Library:OnUnload(function()
+        stopOmega()
+    end)
+end
+
 -- ========== MOVEMENT TAB ==========
 local RespawnRuntime = {
     FastRespawn = false,
@@ -7095,6 +7784,7 @@ local function captureRespawnPosition(character, allowAirborne)
     local grounded = humanoid and humanoid.FloorMaterial ~= Enum.Material.Air
     if aboveVoid and (allowAirborne or grounded) then
         RespawnRuntime.LastSafeCFrame = root.CFrame
+        SharedRuntime.LastSafeCFrame = root.CFrame
         return root.CFrame
     end
     return RespawnRuntime.LastSafeCFrame
@@ -7221,6 +7911,11 @@ do
     local autoFarmPreviousAuraInterval = nil
     local autoFarmStabilizer = nil
     local autoFarmStabilizerAttachment = nil
+    local autoFarmTeleportMode = "脚下 (-8)"
+    local autoFarmSkippedTargets = {}
+    local autoFarmLastTarget = nil
+    local autoFarmLastHealth = nil
+    local autoFarmStuckSince = 0
 
     local function getPlayerList()
         local list = {}
@@ -7268,7 +7963,13 @@ do
         local myHRP = localData and localData.Root
         if not targetHRP or not myHRP then return end
 
-        myHRP.CFrame = targetHRP.CFrame * CFrame.new(0, -10, 0)
+        local offset = CFrame.new(0, -8, 0)
+        if autoFarmTeleportMode == "背后 (-3)" then
+            offset = CFrame.new(0, 0, 3)
+        elseif autoFarmTeleportMode == "头顶 (+6)" then
+            offset = CFrame.new(0, 6, 0)
+        end
+        myHRP.CFrame = targetHRP.CFrame * offset
         myHRP.AssemblyLinearVelocity = Vector3.zero
         myHRP.AssemblyAngularVelocity = Vector3.zero
     end
@@ -7293,6 +7994,16 @@ do
         local character = localData and localData.Character
         local targetCharacter = targetData and targetData.Character
         if not character or not targetCharacter or not targetData.Root then
+            return false
+        end
+        if isRankedTeammate(player) or (KillAuraConfig.Whitelist and KillAuraConfig.Whitelist[player.Name]) then
+            return false
+        end
+        local skipUntil = autoFarmSkippedTargets[player]
+        if skipUntil and os.clock() < skipUntil then
+            return false
+        end
+        if targetData.Root.Position.Y < (workspace.FallenPartsDestroyHeight + 20) then
             return false
         end
 
@@ -7470,6 +8181,34 @@ do
     })
 
 
+local FarmWhitelistDropdown = Groups.FarmAutoFarm:AddDropdown("FarmWhitelistDropdown", {
+    Text = "白名单 (不攻击)",
+    Values = getPlayerList(),
+    Multi = true,
+    Default = {},
+    Searchable = true,
+    Callback = function(value)
+        KillAuraConfig.Whitelist = {}
+        if type(value) == "table" then
+            for name, selected in pairs(value) do
+                if selected and name ~= "No players" then
+                    KillAuraConfig.Whitelist[name] = true
+                end
+            end
+        end
+    end,
+})
+
+Groups.FarmAutoFarm:AddDropdown("FarmTeleportModeDropdown", {
+    Text = "杀戮全图传送位置",
+    Values = { "脚下 (-8)", "背后 (-3)", "头顶 (+6)" },
+    Multi = false,
+    Default = 1,
+    Callback = function(value)
+        autoFarmTeleportMode = value or "脚下 (-8)"
+    end,
+})
+
 local AutoFarmToggle = Groups.FarmAutoFarm:AddToggle("AutoFarmToggle", {
     Text = "杀戮全图",
     Default = false,
@@ -7487,16 +8226,43 @@ local AutoFarmToggle = Groups.FarmAutoFarm:AddToggle("AutoFarmToggle", {
             updateAutoFarmStabilizer()
             autoFarmThread = task.spawn(function()
                 while autoFarmEnabled do
-                    updateAutoFarmStabilizer()
-                    if not KillAuraConfig.KillAuraEnabled and not KillAuraConfig.KillAuraV2Enabled then
-                        enableAutoFarmKillAura()
-                    end
+                    pcall(function()
+                        updateAutoFarmStabilizer()
+                        if not KillAuraConfig.KillAuraEnabled and not KillAuraConfig.KillAuraV2Enabled then
+                            enableAutoFarmKillAura()
+                        end
 
-                    autoFarmTarget = getNextFarmTarget()
-                    if autoFarmTarget then
-                        setCameraToPlayer(autoFarmTarget)
-                        teleportBelow(autoFarmTarget)
-                    end
+                        if autoFarmTarget and isValidFarmTarget(autoFarmTarget) then
+                            local tData = SharedRuntime:GetCharacterData(autoFarmTarget)
+                            local curHealth = SharedRuntime:GetCharacterHealth(tData)
+                            local now = os.clock()
+                            if autoFarmLastTarget ~= autoFarmTarget then
+                                autoFarmLastTarget = autoFarmTarget
+                                autoFarmLastHealth = curHealth
+                                autoFarmStuckSince = now
+                            elseif curHealth < (autoFarmLastHealth or curHealth) then
+                                autoFarmLastHealth = curHealth
+                                autoFarmStuckSince = now
+                            elseif now - autoFarmStuckSince >= 2.0 then
+                                autoFarmSkippedTargets[autoFarmTarget] = now + 10
+                                autoFarmTarget = nil
+                            end
+                        else
+                            autoFarmTarget = nil
+                        end
+
+                        if not autoFarmTarget then
+                            autoFarmTarget = getNextFarmTarget()
+                            autoFarmLastTarget = autoFarmTarget
+                            autoFarmLastHealth = autoFarmTarget and SharedRuntime:GetCharacterHealth(SharedRuntime:GetCharacterData(autoFarmTarget)) or nil
+                            autoFarmStuckSince = os.clock()
+                        end
+
+                        if autoFarmTarget and not KillAuraConfig.AutoEscapeActive then
+                            setCameraToPlayer(autoFarmTarget)
+                            teleportBelow(autoFarmTarget)
+                        end
+                    end)
 
                     task.wait(autoFarmTarget and 0.05 or 0.25)
                 end
@@ -7607,6 +8373,11 @@ ServerHopConfig.hop = function()
         end
         local target = candidates[math.random(1, math.min(5, #candidates))]
         ServerHopConfig.remember(target.Code)
+        pcall(function()
+            if SaveManager and type(SaveManager.Save) == "function" then
+                SaveManager:Save("autosave")
+            end
+        end)
         Library:Notify("Joining " .. target.Code .. " (" .. target.Players .. " players)", 3)
         remote.Send("JoinServer", target.Code)
     end)
@@ -7668,14 +8439,22 @@ local ServerHopToggle = Groups.FarmServerHop:AddToggle("ServerHopToggle", {
 
     Library:GiveSignal(Players.PlayerAdded:Connect(function()
         task.wait(1)
-        PlayerDropdown:SetValues(getPlayerList())
+        local list = getPlayerList()
+        PlayerDropdown:SetValues(list)
+        FarmWhitelistDropdown:SetValues(list)
+        FarmWhitelistDropdown:SetValue(KillAuraConfig.Whitelist)
     end))
 
     Library:GiveSignal(Players.PlayerRemoving:Connect(function(player)
         if selectedFarmPlayer == player then
             selectedFarmPlayer = nil
         end
-        PlayerDropdown:SetValues(getPlayerList())
+        KillAuraConfig.Whitelist[player.Name] = nil
+        autoFarmSkippedTargets[player] = nil
+        local list = getPlayerList()
+        PlayerDropdown:SetValues(list)
+        FarmWhitelistDropdown:SetValues(list)
+        FarmWhitelistDropdown:SetValue(KillAuraConfig.Whitelist)
     end))
 
     Library:OnUnload(function()
@@ -7788,6 +8567,107 @@ local RespawnAtDeathToggle = Groups.MiscGeneral:AddToggle("RespawnAtDeathToggle"
         end
     end
 })
+
+local AntiVoidEnabled = false
+local AutoEscapeEnabled = false
+local AutoEscapeThreshold = 25
+local AutoEscapeRecover = 70
+local AutoEscapeSafeY = 180
+
+local function updateSurvivalHelpers()
+    local localData = SharedRuntime:GetCharacterData(LocalPlayer)
+    local root = localData and localData.Root
+    local humanoid = localData and localData.Humanoid
+    if not root or not humanoid then
+        KillAuraConfig.AutoEscapeActive = false
+        return
+    end
+
+    local hp = SharedRuntime:GetCharacterHealth(localData)
+    local maxHp = humanoid:GetAttribute("MaxHealth") or humanoid.MaxHealth or 100
+    if hp <= 0 or maxHp <= 0 then
+        KillAuraConfig.AutoEscapeActive = false
+        return
+    end
+
+    if AntiVoidEnabled and root.Position.Y < (workspace.FallenPartsDestroyHeight + 25) then
+        local safeCF = RespawnRuntime.LastSafeCFrame or CFrame.new(0, 50, 0)
+        root.CFrame = safeCF + Vector3.new(0, 4, 0)
+        root.AssemblyLinearVelocity = Vector3.zero
+        root.AssemblyAngularVelocity = Vector3.zero
+    end
+
+    if AutoEscapeEnabled then
+        local pct = (hp / maxHp) * 100
+        if not KillAuraConfig.AutoEscapeActive and pct <= AutoEscapeThreshold then
+            KillAuraConfig.AutoEscapeActive = true
+        elseif KillAuraConfig.AutoEscapeActive and pct >= AutoEscapeRecover then
+            KillAuraConfig.AutoEscapeActive = false
+            local safeCF = RespawnRuntime.LastSafeCFrame
+            if safeCF then
+                root.CFrame = safeCF + Vector3.new(0, 3, 0)
+                root.AssemblyLinearVelocity = Vector3.zero
+            end
+        end
+
+        if KillAuraConfig.AutoEscapeActive then
+            local pos = root.Position
+            if pos.Y < AutoEscapeSafeY then
+                root.CFrame = CFrame.new(pos.X, AutoEscapeSafeY, pos.Z)
+            end
+            root.AssemblyLinearVelocity = Vector3.zero
+            root.AssemblyAngularVelocity = Vector3.zero
+        end
+    else
+        KillAuraConfig.AutoEscapeActive = false
+    end
+end
+
+local function syncSurvivalJob()
+    if AntiVoidEnabled or AutoEscapeEnabled then
+        SharedRuntime:AddJob("SurvivalHelpers", "Heartbeat", 0.05, updateSurvivalHelpers)
+    else
+        SharedRuntime:RemoveJob("SurvivalHelpers", "Heartbeat")
+        KillAuraConfig.AutoEscapeActive = false
+    end
+end
+
+Groups.MiscGeneral:AddToggle("AntiVoidToggle", {
+    Text = "自动防掉虚空",
+    Default = false,
+    Callback = function(Value)
+        AntiVoidEnabled = Value == true
+        syncSurvivalJob()
+    end,
+})
+
+Groups.MiscGeneral:AddToggle("AutoEscapeToggle", {
+    Text = "低血量自动撤离",
+    Default = false,
+    Callback = function(Value)
+        AutoEscapeEnabled = Value == true
+        syncSurvivalJob()
+    end,
+})
+
+Groups.MiscGeneral:AddSlider("AutoEscapeThreshold", {
+    Text = "撤离血量阈值",
+    Default = 25,
+    Min = 10,
+    Max = 60,
+    Rounding = 0,
+    Suffix = "%",
+    Callback = function(Value)
+        AutoEscapeThreshold = tonumber(Value) or 25
+    end,
+})
+
+Library:OnUnload(function()
+    AntiVoidEnabled = false
+    AutoEscapeEnabled = false
+    KillAuraConfig.AutoEscapeActive = false
+    SharedRuntime:RemoveJob("SurvivalHelpers", "Heartbeat")
+end)
 
 local AutoResetToggle = Groups.MiscGeneral:AddToggle("AutoResetToggle", {
     Text = "快速重生",
@@ -7943,6 +8823,7 @@ do
     local runtime = {
         RagdollEnabled = false,
         EvasiveEnabled = false,
+        StateEnabled = false,
         RagdollModule = nil,
         Players = {},
         PlayerAddedConnection = nil,
@@ -7956,6 +8837,7 @@ do
         EvasiveBaseCooldown = 25,
         RagdollOffset = Vector3.new(0, 3.5, 0),
         EvasiveOffset = Vector3.new(0, 5.25, 0),
+        StateOffset = Vector3.new(0, 7.0, 0),
     }
 
     local function disconnect(connection)
@@ -7997,7 +8879,7 @@ do
     end
 
     function runtime:GetEvasiveDuration()
-        local setting = Folders.Cooldowns:FindFirstChild("Evasive")
+        local setting = (Folders.Cooldowns and Folders.Cooldowns:FindFirstChild("Evasive"))
         local percentage = setting and tonumber(setting.Value) or 100
         return self.EvasiveBaseCooldown * math.max(percentage, 0) / 100
     end
@@ -8137,6 +9019,9 @@ do
         if self.RagdollEnabled and player ~= LocalPlayer then
             data.RagdollText = createText(15)
         end
+        if self.StateEnabled and player ~= LocalPlayer then
+            data.StateText = createText(14)
+        end
         if self.EvasiveEnabled then
             data.EvasiveText = createText(15)
             self:EnsureCharacterMonitor(player, data)
@@ -8153,6 +9038,7 @@ do
         disconnect(data.CharacterAddedConnection)
         removeDrawing(data.RagdollText)
         removeDrawing(data.EvasiveText)
+        removeDrawing(data.StateText)
         self.Players[player] = nil
     end
 
@@ -8300,12 +9186,18 @@ do
                 if self.EvasiveEnabled then
                     self:UpdateEvasive(player, data, root, camera, now)
                 end
+                if self.StateEnabled and player ~= LocalPlayer then
+                    self:UpdateState(player, data, character, root, camera)
+                end
             else
                 if data.RagdollText then
                     data.RagdollText.Visible = false
                 end
                 if data.EvasiveText then
                     data.EvasiveText.Visible = false
+                end
+                if data.StateText then
+                    data.StateText.Visible = false
                 end
             end
         end
@@ -8350,6 +9242,56 @@ do
         end
     end
 
+    function runtime:UpdateState(player, data, character, root, camera)
+        local text = data.StateText
+        if not text or not character then return end
+
+        local screenPosition, onScreen = camera:WorldToViewportPoint(root.Position + self.StateOffset)
+        if not onScreen or screenPosition.Z <= 0 then
+            text.Visible = false
+            return
+        end
+
+        local tags = {}
+        if isRankedTeammate(player) then tags[#tags + 1] = "队友" end
+        if character:GetAttribute("Invincible") then tags[#tags + 1] = "无敌" end
+        if character:GetAttribute("Ignore") then tags[#tags + 1] = "忽略" end
+        if character:GetAttribute("Cutscene") ~= nil then tags[#tags + 1] = "过场" end
+        if character:GetAttribute("Grabbing") then tags[#tags + 1] = "抓取中" end
+        if character:GetAttribute("Grabbed") or character:GetAttribute("Victim") then tags[#tags + 1] = "被抓" end
+        if root.Position.Y < (workspace.FallenPartsDestroyHeight + 20) then tags[#tags + 1] = "虚空" end
+
+        local charData = SharedRuntime:GetCharacterData(player)
+        local hp, maxHp = getKillAuraHealth(charData and charData.Humanoid)
+        local pct = maxHp > 0 and math.floor((hp / maxHp) * 100 + 0.5) or 0
+        local tagStr = #tags > 0 and (" [" .. table.concat(tags, "/") .. "]") or ""
+
+        text.Text = string.format("%d%%%s", pct, tagStr)
+        text.Color = #tags > 0 and Color3.fromRGB(255, 110, 110) or Color3.fromRGB(160, 240, 180)
+        text.Position = Vector2.new(screenPosition.X, screenPosition.Y)
+        text.Visible = true
+    end
+
+    function runtime:SetStateEnabled(enabled)
+        self.StateEnabled = enabled
+        if enabled then
+            self:Start()
+            for player, data in pairs(self.Players) do
+                if player ~= LocalPlayer and not data.StateText then
+                    data.StateText = createText(14)
+                end
+            end
+        else
+            for _, data in pairs(self.Players) do
+                removeDrawing(data.StateText)
+                data.StateText = nil
+            end
+            if not self.RagdollEnabled and not self.EvasiveEnabled then
+                self:Stop()
+            end
+        end
+    end
+
     function runtime:SetRagdollEnabled(enabled)
         self.RagdollEnabled = enabled
         if enabled then
@@ -8365,7 +9307,7 @@ do
                 removeDrawing(data.RagdollText)
                 data.RagdollText = nil
             end
-            if not self.EvasiveEnabled then
+            if not self.EvasiveEnabled and not self.StateEnabled then
                 self:Stop()
             end
         end
@@ -8394,10 +9336,10 @@ do
                 removeDrawing(data.EvasiveText)
                 data.EvasiveText = nil
             end
-            if self.RagdollEnabled then
+            if self.RagdollEnabled or self.StateEnabled then
                 self:RemovePlayer(LocalPlayer)
             end
-            if not self.RagdollEnabled then
+            if not self.RagdollEnabled and not self.StateEnabled then
                 self:Stop()
             end
         end
@@ -8419,9 +9361,191 @@ do
         end,
     })
 
+    Groups.MiscESP:AddToggle("StateESPToggle", {
+        Text = "状态与血量标签 ESP",
+        Default = false,
+        Callback = function(value)
+            runtime:SetStateEnabled(value)
+        end,
+    })
+
+    local TargetHUDEnabled = false
+    local TargetHUDGui = nil
+    local TargetHUDRefs = {}
+
+    local function getTargetHUDParent()
+        local ok, hui = pcall(function() return gethui and gethui() end)
+        if ok and typeof(hui) == "Instance" then return hui end
+        local coreOk = pcall(function() return CoreGui.Name end)
+        if coreOk then return CoreGui end
+        return LocalPlayer:WaitForChild("PlayerGui")
+    end
+
+    local function destroyTargetHUD()
+        SharedRuntime:RemoveJob("TargetHUD", "Render")
+        if TargetHUDGui then
+            pcall(TargetHUDGui.Destroy, TargetHUDGui)
+            TargetHUDGui = nil
+        end
+        table.clear(TargetHUDRefs)
+    end
+
+    local function ensureTargetHUD()
+        if TargetHUDGui and TargetHUDGui.Parent then return TargetHUDGui end
+        local gui = Instance.new("ScreenGui")
+        gui.Name = "UBG_TargetHUD"
+        gui.ResetOnSpawn = false
+        gui.DisplayOrder = 100001
+        gui.Parent = getTargetHUDParent()
+
+        local card = Instance.new("Frame")
+        card.Size = UDim2.fromOffset(250, 62)
+        card.Position = UDim2.new(0.5, -125, 0, 18)
+        card.BackgroundColor3 = Color3.fromRGB(13, 17, 26)
+        card.BackgroundTransparency = 0.1
+        card.Visible = false
+        card.Parent = gui
+        Instance.new("UICorner", card).CornerRadius = UDim.new(0, 8)
+        local stroke = Instance.new("UIStroke", card)
+        stroke.Color = Color3.fromRGB(0, 224, 255)
+        stroke.Transparency = 0.35
+        stroke.Thickness = 1
+
+        local nameLbl = Instance.new("TextLabel")
+        nameLbl.Size = UDim2.new(1, -90, 0, 20)
+        nameLbl.Position = UDim2.fromOffset(10, 6)
+        nameLbl.BackgroundTransparency = 1
+        nameLbl.TextColor3 = Color3.fromRGB(235, 242, 255)
+        nameLbl.Font = Enum.Font.GothamBold
+        nameLbl.TextSize = 13
+        nameLbl.TextXAlignment = Enum.TextXAlignment.Left
+        nameLbl.TextTruncate = Enum.TextTruncate.AtEnd
+        nameLbl.Parent = card
+
+        local distLbl = Instance.new("TextLabel")
+        distLbl.Size = UDim2.fromOffset(78, 20)
+        distLbl.Position = UDim2.new(1, -86, 0, 6)
+        distLbl.BackgroundTransparency = 1
+        distLbl.TextColor3 = Color3.fromRGB(134, 150, 180)
+        distLbl.Font = Enum.Font.Code
+        distLbl.TextSize = 11
+        distLbl.TextXAlignment = Enum.TextXAlignment.Right
+        distLbl.Parent = card
+
+        local barBg = Instance.new("Frame")
+        barBg.Size = UDim2.new(1, -20, 0, 8)
+        barBg.Position = UDim2.fromOffset(10, 30)
+        barBg.BackgroundColor3 = Color3.fromRGB(22, 29, 44)
+        barBg.BorderSizePixel = 0
+        barBg.Parent = card
+        Instance.new("UICorner", barBg).CornerRadius = UDim.new(1, 0)
+
+        local barFill = Instance.new("Frame")
+        barFill.Size = UDim2.fromScale(1, 1)
+        barFill.BackgroundColor3 = Color3.fromRGB(0, 224, 255)
+        barFill.BorderSizePixel = 0
+        barFill.Parent = barBg
+        Instance.new("UICorner", barFill).CornerRadius = UDim.new(1, 0)
+
+        local infoLbl = Instance.new("TextLabel")
+        infoLbl.Size = UDim2.new(1, -20, 0, 16)
+        infoLbl.Position = UDim2.fromOffset(10, 42)
+        infoLbl.BackgroundTransparency = 1
+        infoLbl.TextColor3 = Color3.fromRGB(160, 240, 180)
+        infoLbl.Font = Enum.Font.Code
+        infoLbl.TextSize = 11
+        infoLbl.TextXAlignment = Enum.TextXAlignment.Left
+        infoLbl.Parent = card
+
+        TargetHUDGui = gui
+        TargetHUDRefs = {
+            Card = card,
+            Name = nameLbl,
+            Dist = distLbl,
+            Fill = barFill,
+            Info = infoLbl,
+        }
+        return gui
+    end
+
+    local function findHUDTarget()
+        local cached = KillAuraConfig.CachedTargets and KillAuraConfig.CachedTargets[1]
+        if cached and cached.Player and cached.Player.Parent then
+            return cached.Player
+        end
+        local localData = SharedRuntime:GetCharacterData(LocalPlayer)
+        local localRoot = localData and localData.Root
+        if not localRoot then return nil end
+        local bestPlayer, bestDist = nil, 150
+        SharedRuntime:ForEachAliveTarget(function(player, _, dist)
+            if not isRankedTeammate(player) and dist < bestDist then
+                bestDist = dist
+                bestPlayer = player
+            end
+        end, localRoot, 150)
+        return bestPlayer
+    end
+
+    local function updateTargetHUD()
+        if not TargetHUDEnabled then return end
+        ensureTargetHUD()
+        local card = TargetHUDRefs.Card
+        local target = findHUDTarget()
+        local tData = target and SharedRuntime:GetCharacterData(target)
+        local localData = SharedRuntime:GetCharacterData(LocalPlayer)
+        if not target or not tData or not tData.Character or not tData.Root or not tData.Humanoid then
+            card.Visible = false
+            return
+        end
+
+        local hp, maxHp = getKillAuraHealth(tData.Humanoid)
+        local ratio = maxHp > 0 and math.clamp(hp / maxHp, 0, 1) or 0
+        local dist = (localData and localData.Root)
+            and (tData.Root.Position - localData.Root.Position).Magnitude
+            or 0
+
+        local c = tData.Character
+        local states = {}
+        if c:GetAttribute("Invincible") then states[#states + 1] = "无敌" end
+        if c:GetAttribute("Cutscene") ~= nil then states[#states + 1] = "过场" end
+        if c:GetAttribute("Grabbing") then states[#states + 1] = "抓取中" end
+        if c:GetAttribute("Grabbed") or c:GetAttribute("Victim") then states[#states + 1] = "被抓" end
+        if c:GetAttribute("Blocking") or c:GetAttribute("Block") then states[#states + 1] = "格挡" end
+        if tData.Root.Position.Y < (workspace.FallenPartsDestroyHeight + 20) then states[#states + 1] = "虚空" end
+
+        TargetHUDRefs.Name.Text = target.Name
+        TargetHUDRefs.Dist.Text = string.format("%.1f m", dist)
+        TargetHUDRefs.Fill.Size = UDim2.fromScale(ratio, 1)
+        TargetHUDRefs.Fill.BackgroundColor3 = ratio > 0.5
+            and Color3.fromRGB(0, 224, 255)
+            or (ratio > 0.25 and Color3.fromRGB(255, 178, 46) or Color3.fromRGB(255, 78, 102))
+
+        local stateLabel = #states > 0 and table.concat(states, "/") or "可攻击"
+        TargetHUDRefs.Info.Text = string.format("HP: %d/%d (%d%%)  [%s]", math.floor(hp), math.floor(maxHp), math.floor(ratio * 100 + 0.5), stateLabel)
+        TargetHUDRefs.Info.TextColor3 = #states > 0 and Color3.fromRGB(255, 120, 120) or Color3.fromRGB(160, 240, 180)
+        card.Visible = true
+    end
+
+    Groups.MiscESP:AddToggle("TargetHUDToggle", {
+        Text = "目标信息悬浮面板 (HUD)",
+        Default = false,
+        Callback = function(value)
+            TargetHUDEnabled = value == true
+            if TargetHUDEnabled then
+                ensureTargetHUD()
+                SharedRuntime:AddJob("TargetHUD", "Render", 1 / 20, updateTargetHUD)
+            else
+                destroyTargetHUD()
+            end
+        end,
+    })
+
     Library:OnUnload(function()
+        TargetHUDEnabled = false
+        destroyTargetHUD()
         runtime.RagdollEnabled = false
         runtime.EvasiveEnabled = false
+        runtime.StateEnabled = false
         runtime:Stop()
     end)
 end
