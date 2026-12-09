@@ -1847,7 +1847,6 @@ local Groups = {
     RageKillAura = TabPages.Rage:AddGroupbox({ Side = "Left", Name = "杀戮光环设置", PopOut = false }),
     RageDamage = TabPages.Rage:AddGroupbox({ Side = "Right", Name = "伤害倍率设置", PopOut = false }),
     RageGodMode = TabPages.Rage:AddGroupbox({ Side = "Left", Name = "上帝模式", PopOut = false }),
-    RageVoidDefense = TabPages.Rage:AddGroupbox({ Side = "Left", Name = "卡虚空防御 (防攻击)", PopOut = false }),
     RageCombat = TabPages.Rage:AddGroupbox({ Side = "Right", Name = "战斗功能", PopOut = false }),
     RageLagServer = TabPages.Rage:AddGroupbox({ Side = "Left", Name = "卡服", PopOut = false }),
     RageFakeLag = TabPages.Rage:AddGroupbox({ Side = "Right", Name = "假延迟", PopOut = false }),
@@ -4853,10 +4852,6 @@ do
     fakeLagState.LastRealCFrame = nil
     fakeLagState.InvisibleEnabled = false
     fakeLagState.InvisibleDepth = 100
-    fakeLagState.VoidDefenseEnabled = false
-    fakeLagState.VoidDefenseDepth = 350
-    fakeLagState.VoidDefenseJitter = true
-    fakeLagState.VoidDefensePaused = false
 
     local function clearPending()
         fakeLagState.Pending = nil
@@ -4880,21 +4875,6 @@ do
     local function getInvisibleCFrame(realCFrame)
         if typeof(realCFrame) ~= "CFrame" then return realCFrame end
         return realCFrame + Vector3.new(0, -fakeLagState.InvisibleDepth, 0)
-    end
-
-    local function getVoidDefenseCFrame(realCFrame)
-        if typeof(realCFrame) ~= "CFrame" then return realCFrame end
-        local depth = math.clamp(tonumber(fakeLagState.VoidDefenseDepth) or 350, 50, 480)
-        local voidFloor = (workspace.FallenPartsDestroyHeight or -500) + 25
-        local targetY = math.max(realCFrame.Position.Y - depth, voidFloor)
-        local offsetX, offsetZ = 0, 0
-        if fakeLagState.VoidDefenseJitter then
-            offsetX = (math.random() * 2 - 1) * 10
-            offsetZ = (math.random() * 2 - 1) * 10
-            targetY = math.max(targetY + (math.random() * 2 - 1) * 6, voidFloor)
-        end
-        local pos = Vector3.new(realCFrame.Position.X + offsetX, targetY, realCFrame.Position.Z + offsetZ)
-        return CFrame.new(pos) * (realCFrame - realCFrame.Position)
     end
 
     local function isDashActive(character)
@@ -5124,11 +5104,7 @@ do
                 fakeLagState.LastRealCFrame = arguments[3]
             end
             local character = arguments[6]
-            if fakeLagState.VoidDefenseEnabled and not fakeLagState.VoidDefensePaused
-                and canBufferReplication(character)
-                and typeof(arguments[3]) == "CFrame" then
-                arguments[3] = getVoidDefenseCFrame(arguments[3])
-            elseif fakeLagState.InvisibleEnabled and canBufferReplication(character)
+            if fakeLagState.InvisibleEnabled and canBufferReplication(character)
                 and typeof(arguments[3]) == "CFrame" then
                 arguments[3] = getInvisibleCFrame(arguments[3])
             end
@@ -5330,54 +5306,6 @@ do
         DisableInvisible = function()
             fakeLagState.InvisibleEnabled = false
             sendRealReplication()
-        end,
-        SetVoidDefense = function(enabled, depth, jitter, paused)
-            enabled = enabled == true
-            if depth ~= nil then
-                fakeLagState.VoidDefenseDepth = math.clamp(tonumber(depth) or 350, 50, 480)
-            end
-            if jitter ~= nil then
-                fakeLagState.VoidDefenseJitter = jitter == true
-            end
-            fakeLagState.VoidDefensePaused = paused == true
-
-            if enabled then
-                local installed, reason = installFakeLagHook()
-                if not installed then
-                    return false, reason
-                end
-                local wasEnabled = fakeLagState.VoidDefenseEnabled
-                fakeLagState.VoidDefenseEnabled = true
-                if not wasEnabled and not fakeLagState.VoidDefensePaused then
-                    local character = LocalPlayer.Character
-                    local root = character and character:FindFirstChild("HumanoidRootPart")
-                    local realCFrame = fakeLagState.LastRealCFrame or (root and root.CFrame)
-                    if character and typeof(realCFrame) == "CFrame"
-                        and type(fakeLagState.OriginalSend) == "function" then
-                        local voidCF = getVoidDefenseCFrame(realCFrame)
-                        pcall(
-                            fakeLagState.OriginalSend,
-                            "FullCustomReplicationUnreliable",
-                            workspace:GetServerTimeNow(),
-                            voidCF,
-                            false,
-                            nil,
-                            character
-                        )
-                        fakeLagState.LastSentCFrame = voidCF
-                        fakeLagState.LastSentCharacter = character
-                    end
-                end
-                return true
-            else
-                local wasEnabled = fakeLagState.VoidDefenseEnabled
-                fakeLagState.VoidDefenseEnabled = false
-                fakeLagState.VoidDefensePaused = false
-                if wasEnabled and not fakeLagState.InvisibleEnabled then
-                    sendRealReplication()
-                end
-                return true
-            end
         end,
     }
 end
@@ -6287,7 +6215,7 @@ local function updateAntiLagDescendantConnection()
             local lighting = game:GetService("Lighting")
             antiLagState.LightingDescendantConnection = lighting.DescendantAdded:Connect(handleAntiLagLightingDescendant)
         end
-        SharedRuntime:AddJob("AntiLagFreezeGuard", "Heartbeat", 0.1, runAntiLagFreezeGuard)
+        SharedRuntime:AddJob("AntiLagFreezeGuard", "Heartbeat", 0, runAntiLagFreezeGuard)
     else
         if antiLagState.DescendantConnection then
             antiLagState.DescendantConnection:Disconnect()
@@ -6384,6 +6312,14 @@ end
 local function setAntiLagServerV2Enabled(enabled)
     antiLagState.StrictEnabled = enabled == true
     if antiLagState.StrictEnabled then
+        if antiLagState.SavedGlobalShadows == nil then
+            pcall(function()
+                antiLagState.SavedGlobalShadows = Lighting.GlobalShadows
+            end)
+        end
+        pcall(function()
+            Lighting.GlobalShadows = false
+        end)
         task.spawn(function()
             pcall(installAntiLagServer)
             updateAntiLagAutoPanicJob()
@@ -6392,6 +6328,13 @@ local function setAntiLagServerV2Enabled(enabled)
             notifyAntiLagHookStatus()
         end)
     else
+        if antiLagState.SavedGlobalShadows ~= nil then
+            local savedShadows = antiLagState.SavedGlobalShadows
+            antiLagState.SavedGlobalShadows = nil
+            pcall(function()
+                Lighting.GlobalShadows = savedShadows
+            end)
+        end
         updateAntiLagAutoPanicJob()
         updateAntiLagDescendantConnection()
         if not antiLagState.Enabled then
@@ -6406,6 +6349,13 @@ antiLagState.SetStrictEnabled = setAntiLagServerV2Enabled
 Library:OnUnload(function()
     antiLagState.Enabled = false
     antiLagState.StrictEnabled = false
+    if antiLagState.SavedGlobalShadows ~= nil then
+        local savedShadows = antiLagState.SavedGlobalShadows
+        antiLagState.SavedGlobalShadows = nil
+        pcall(function()
+            Lighting.GlobalShadows = savedShadows
+        end)
+    end
     updateAntiLagAutoPanicJob()
     updateAntiLagDescendantConnection()
     clearAntiLagRuntimeState()
@@ -6505,341 +6455,6 @@ Library:OnUnload(function()
     FakeLagController.DisableInvisible()
     FakeLagController.DestroyGhost()
 end)
-
--- ============================================================================
--- VOID DEFENSE // 卡虚空防御 (防攻击 / 防锁定 / 遇险自动躲避)
--- ============================================================================
-do
-    local VoidDefenseState = {
-        Enabled = false,
-        AutoDanger = false,
-        Mode = "双层虚空 (同步+物理)",
-        Depth = 350,
-        Jitter = true,
-        ReturnOnAttack = true,
-        DangerRadius = 18,
-        DangerHoldTime = 1.5,
-        DangerUntil = 0,
-        AttackPauseUntil = 0,
-        LastHealth = nil,
-        ActiveInVoid = false,
-        SavedRealCFrame = nil,
-        SavedVelocity = Vector3.zero,
-        RenderConn = nil,
-        HeartbeatConn = nil,
-        InputConn = nil,
-        RespawnConn = nil,
-        Unloaded = false,
-    }
-
-    local function getLocalCharParts()
-        local char = LocalPlayer.Character
-        if not char or not char.Parent then return nil, nil, nil, 0 end
-        local root = char:FindFirstChild("HumanoidRootPart")
-        local hum = char:FindFirstChildOfClass("Humanoid")
-        local health = hum and (hum:GetAttribute("Health") or hum.Health) or 0
-        return char, root, hum, tonumber(health) or 0
-    end
-
-    local function restoreFromVoid()
-        if not VoidDefenseState.ActiveInVoid then return end
-        VoidDefenseState.ActiveInVoid = false
-        local _, root = getLocalCharParts()
-        if root and typeof(VoidDefenseState.SavedRealCFrame) == "CFrame" then
-            root.CFrame = VoidDefenseState.SavedRealCFrame
-            root.AssemblyLinearVelocity = VoidDefenseState.SavedVelocity or Vector3.zero
-            root.AssemblyAngularVelocity = Vector3.zero
-        end
-    end
-
-    local function isLocallyAttacking(char)
-        if not VoidDefenseState.ReturnOnAttack then return false end
-        if os.clock() < VoidDefenseState.AttackPauseUntil then
-            return true
-        end
-        if _G.Attacking == true then
-            return true
-        end
-        if char then
-            if char:GetAttribute("Attacking") ~= nil
-                or char:GetAttribute("UsingMove") ~= nil
-                or char:GetAttribute("SkillActive") ~= nil then
-                return true
-            end
-        end
-        return false
-    end
-
-    local function detectDanger(char, root, health)
-        local now = os.clock()
-        if VoidDefenseState.LastHealth ~= nil and health > 0 and health < (VoidDefenseState.LastHealth - 0.5) then
-            VoidDefenseState.DangerUntil = math.max(VoidDefenseState.DangerUntil, now + VoidDefenseState.DangerHoldTime)
-        end
-        VoidDefenseState.LastHealth = health
-
-        if char:GetAttribute("Grabbed") ~= nil
-            or char:GetAttribute("Victim") ~= nil
-            or char:GetAttribute("Ragdoll") ~= nil
-            or char:GetAttribute("Stunned") ~= nil then
-            VoidDefenseState.DangerUntil = math.max(VoidDefenseState.DangerUntil, now + VoidDefenseState.DangerHoldTime)
-            return true
-        end
-
-        local myPos = root.Position
-        local radius = VoidDefenseState.DangerRadius
-        for _, player in ipairs(Players:GetPlayers()) do
-            if player ~= LocalPlayer then
-                local enemyChar = player.Character
-                local enemyRoot = enemyChar and enemyChar:FindFirstChild("HumanoidRootPart")
-                local enemyHum = enemyChar and enemyChar:FindFirstChildOfClass("Humanoid")
-                local enemyHealth = enemyHum and (enemyHum:GetAttribute("Health") or enemyHum.Health) or 0
-                if enemyRoot and (tonumber(enemyHealth) or 0) > 0 then
-                    local dist = (enemyRoot.Position - myPos).Magnitude
-                    if dist <= radius then
-                        local attacking = enemyChar:GetAttribute("Attacking") ~= nil
-                            or enemyChar:GetAttribute("UsingMove") ~= nil
-                            or enemyChar:GetAttribute("Dash") ~= nil
-                            or (dist <= 10 and enemyRoot.AssemblyLinearVelocity.Magnitude > 35)
-                        if attacking then
-                            VoidDefenseState.DangerUntil = math.max(VoidDefenseState.DangerUntil, now + VoidDefenseState.DangerHoldTime)
-                            return true
-                        end
-                    end
-                end
-            end
-        end
-        return now < VoidDefenseState.DangerUntil
-    end
-
-    local function computePhysicalVoidCFrame(realCFrame)
-        local depth = math.clamp(tonumber(VoidDefenseState.Depth) or 350, 50, 480)
-        local voidFloor = (workspace.FallenPartsDestroyHeight or -500) + 25
-        local targetY = math.max(realCFrame.Position.Y - depth, voidFloor)
-        local offsetX, offsetZ = 0, 0
-        if VoidDefenseState.Jitter then
-            offsetX = (math.random() * 2 - 1) * 10
-            offsetZ = (math.random() * 2 - 1) * 10
-            targetY = math.max(targetY + (math.random() * 2 - 1) * 6, voidFloor)
-        end
-        local pos = Vector3.new(realCFrame.Position.X + offsetX, targetY, realCFrame.Position.Z + offsetZ)
-        local rot = VoidDefenseState.Jitter and CFrame.Angles(0, math.random() * math.pi * 2, 0) or (realCFrame - realCFrame.Position)
-        return CFrame.new(pos) * rot
-    end
-
-    local function useReplicationLayer()
-        return VoidDefenseState.Mode == "双层虚空 (同步+物理)"
-            or VoidDefenseState.Mode == "仅同步下沉 (Replication)"
-    end
-
-    local function usePhysicalLayer()
-        return VoidDefenseState.Mode == "双层虚空 (同步+物理)"
-            or VoidDefenseState.Mode == "物理帧脱同步 (CFrame)"
-    end
-
-    local function updateVoidDefenseLoops()
-        local shouldRun = VoidDefenseState.Enabled or VoidDefenseState.AutoDanger
-        if shouldRun and not VoidDefenseState.Unloaded then
-            if not VoidDefenseState.RenderConn then
-                VoidDefenseState.RenderConn = RunService.RenderStepped:Connect(function()
-                    restoreFromVoid()
-                end)
-            end
-            if not VoidDefenseState.HeartbeatConn then
-                VoidDefenseState.HeartbeatConn = RunService.Heartbeat:Connect(function()
-                    local char, root, hum, health = getLocalCharParts()
-                    if not char or not root or not hum or health <= 0 or char:GetAttribute("Cutscene") ~= nil then
-                        restoreFromVoid()
-                        FakeLagController.SetVoidDefense(false)
-                        return
-                    end
-
-                    local dangerActive = false
-                    if VoidDefenseState.AutoDanger then
-                        dangerActive = detectDanger(char, root, health)
-                    else
-                        VoidDefenseState.LastHealth = health
-                    end
-
-                    local wantVoid = VoidDefenseState.Enabled or dangerActive
-                    if not wantVoid then
-                        restoreFromVoid()
-                        FakeLagController.SetVoidDefense(false)
-                        return
-                    end
-
-                    local pausedForAttack = isLocallyAttacking(char)
-                    if pausedForAttack then
-                        restoreFromVoid()
-                        if useReplicationLayer() then
-                            FakeLagController.SetVoidDefense(true, VoidDefenseState.Depth, VoidDefenseState.Jitter, true)
-                        else
-                            FakeLagController.SetVoidDefense(false)
-                        end
-                        return
-                    end
-
-                    if useReplicationLayer() then
-                        FakeLagController.SetVoidDefense(true, VoidDefenseState.Depth, VoidDefenseState.Jitter, false)
-                    else
-                        FakeLagController.SetVoidDefense(false)
-                    end
-
-                    if usePhysicalLayer() then
-                        VoidDefenseState.SavedRealCFrame = root.CFrame
-                        VoidDefenseState.SavedVelocity = root.AssemblyLinearVelocity
-                        root.CFrame = computePhysicalVoidCFrame(VoidDefenseState.SavedRealCFrame)
-                        root.AssemblyLinearVelocity = Vector3.zero
-                        root.AssemblyAngularVelocity = Vector3.zero
-                        VoidDefenseState.ActiveInVoid = true
-                    else
-                        restoreFromVoid()
-                    end
-                end)
-            end
-            if not VoidDefenseState.InputConn then
-                VoidDefenseState.InputConn = UserInputService.InputBegan:Connect(function(input, gameProcessed)
-                    if gameProcessed or not VoidDefenseState.ReturnOnAttack then return end
-                    if input.UserInputType == Enum.UserInputType.MouseButton1 then
-                        VoidDefenseState.AttackPauseUntil = os.clock() + 0.14
-                        restoreFromVoid()
-                    end
-                end)
-            end
-        else
-            if VoidDefenseState.RenderConn then
-                VoidDefenseState.RenderConn:Disconnect()
-                VoidDefenseState.RenderConn = nil
-            end
-            if VoidDefenseState.HeartbeatConn then
-                VoidDefenseState.HeartbeatConn:Disconnect()
-                VoidDefenseState.HeartbeatConn = nil
-            end
-            if VoidDefenseState.InputConn then
-                VoidDefenseState.InputConn:Disconnect()
-                VoidDefenseState.InputConn = nil
-            end
-            restoreFromVoid()
-            FakeLagController.SetVoidDefense(false)
-        end
-    end
-
-    VoidDefenseState.RespawnConn = LocalPlayer.CharacterAdded:Connect(function()
-        VoidDefenseState.ActiveInVoid = false
-        VoidDefenseState.SavedRealCFrame = nil
-        VoidDefenseState.SavedVelocity = Vector3.zero
-        VoidDefenseState.LastHealth = nil
-        VoidDefenseState.DangerUntil = 0
-    end)
-
-    Groups.RageVoidDefense:AddToggle("VoidDefenseToggle", {
-        Text = "卡虚空防御 (防攻击)",
-        Default = false,
-        Callback = function(value)
-            VoidDefenseState.Enabled = value == true
-            if not VoidDefenseState.Enabled then
-                restoreFromVoid()
-            end
-            updateVoidDefenseLoops()
-        end,
-    }):AddKeyPicker("VoidDefenseKeybind", {
-        Default = "None",
-        SyncToggleState = true,
-        Mode = "Toggle",
-        Text = "卡虚空防御",
-    })
-
-    Groups.RageVoidDefense:AddDropdown("VoidDefenseMode", {
-        Text = "虚空防御模式",
-        Values = {
-            "双层虚空 (同步+物理)",
-            "物理帧脱同步 (CFrame)",
-            "仅同步下沉 (Replication)",
-        },
-        Default = 1,
-        Multi = false,
-        Callback = function(value)
-            VoidDefenseState.Mode = tostring(value or "双层虚空 (同步+物理)")
-            if not usePhysicalLayer() then
-                restoreFromVoid()
-            end
-            if not useReplicationLayer() then
-                FakeLagController.SetVoidDefense(false)
-            end
-        end,
-    })
-
-    Groups.RageVoidDefense:AddSlider("VoidDefenseDepth", {
-        Text = "虚空下沉深度",
-        Default = 350,
-        Min = 100,
-        Max = 480,
-        Rounding = 0,
-        Suffix = " studs",
-        Callback = function(value)
-            VoidDefenseState.Depth = math.clamp(tonumber(value) or 350, 100, 480)
-        end,
-    })
-
-    Groups.RageVoidDefense:AddToggle("VoidDefenseJitterToggle", {
-        Text = "动态虚空抖动 (防预判)",
-        Default = true,
-        Callback = function(value)
-            VoidDefenseState.Jitter = value == true
-        end,
-    })
-
-    Groups.RageVoidDefense:AddToggle("VoidDefenseReturnOnAttackToggle", {
-        Text = "攻击瞬间回正 (不影响出招)",
-        Default = true,
-        Callback = function(value)
-            VoidDefenseState.ReturnOnAttack = value == true
-        end,
-    })
-
-    Groups.RageVoidDefense:AddToggle("VoidDefenseAutoDangerToggle", {
-        Text = "遇险/受击自动卡虚空",
-        Default = false,
-        Callback = function(value)
-            VoidDefenseState.AutoDanger = value == true
-            updateVoidDefenseLoops()
-        end,
-    })
-
-    Groups.RageVoidDefense:AddSlider("VoidDefenseDangerRadius", {
-        Text = "遇险检测半径",
-        Default = 18,
-        Min = 8,
-        Max = 40,
-        Rounding = 0,
-        Suffix = " studs",
-        Callback = function(value)
-            VoidDefenseState.DangerRadius = math.clamp(tonumber(value) or 18, 8, 40)
-        end,
-    })
-
-    Groups.RageVoidDefense:AddSlider("VoidDefenseDangerHold", {
-        Text = "遇险持续防御时间",
-        Default = 1.5,
-        Min = 0.5,
-        Max = 5.0,
-        Rounding = 1,
-        Suffix = " s",
-        Callback = function(value)
-            VoidDefenseState.DangerHoldTime = math.clamp(tonumber(value) or 1.5, 0.5, 5.0)
-        end,
-    })
-
-    Library:OnUnload(function()
-        VoidDefenseState.Unloaded = true
-        VoidDefenseState.Enabled = false
-        VoidDefenseState.AutoDanger = false
-        updateVoidDefenseLoops()
-        if VoidDefenseState.RespawnConn then
-            VoidDefenseState.RespawnConn:Disconnect()
-            VoidDefenseState.RespawnConn = nil
-        end
-    end)
-end
 
 
 local WallComboConfig = {
