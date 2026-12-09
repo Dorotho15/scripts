@@ -5350,6 +5350,17 @@ local strictEffectClasses = {
     Explosion = true,
     Sound = true,
     Highlight = true,
+    PointLight = true,
+    SpotLight = true,
+    SurfaceLight = true,
+}
+
+local strictLightingClasses = {
+    BlurEffect = true,
+    ColorCorrectionEffect = true,
+    BloomEffect = true,
+    SunRaysEffect = true,
+    DepthOfFieldEffect = true,
 }
 
 local function isEffectiveStrictMode(now)
@@ -5367,24 +5378,51 @@ local function isLocalPlayerDescendant(instance)
     return localChar ~= nil and (instance == localChar or instance:IsDescendantOf(localChar))
 end
 
+local queuedDestroyInstances = setmetatable({}, { __mode = "k" })
+
+local function hasQueuedDestroyAncestor(instance)
+    local current = instance and instance.Parent
+    while current and current ~= workspace and current ~= game do
+        if queuedDestroyInstances[current] then
+            return true
+        end
+        current = current.Parent
+    end
+    return false
+end
+
 local function neutralizeTransientInstance(instance)
     if not instance or not instance.Parent then return end
     if isLocalPlayerDescendant(instance) then return end
 
     local className = instance.ClassName
     if className == "ParticleEmitter" or className == "Trail" or className == "Beam"
-        or className == "Smoke" or className == "Fire" or className == "Sparkles" then
+        or className == "Smoke" or className == "Fire" or className == "Sparkles"
+        or className == "Highlight" or className == "PointLight"
+        or className == "SpotLight" or className == "SurfaceLight" then
         pcall(function() instance.Enabled = false end)
     elseif className == "Sound" then
         pcall(function()
             instance.Volume = 0
+            instance.Playing = false
             instance:Stop()
         end)
-    elseif className == "Highlight" then
-        pcall(function() instance.Enabled = false end)
+    elseif instance:IsA("BasePart") then
+        pcall(function()
+            instance.CastShadow = false
+            instance.LocalTransparencyModifier = 1
+        end)
     end
 
-    task.defer(pcall, instance.Destroy, instance)
+    if not queuedDestroyInstances[instance] and not hasQueuedDestroyAncestor(instance) then
+        queuedDestroyInstances[instance] = true
+        task.defer(function()
+            queuedDestroyInstances[instance] = nil
+            if instance and instance.Parent then
+                pcall(instance.Destroy, instance)
+            end
+        end)
+    end
 end
 
 local function isFiniteNumber(value)
@@ -6045,21 +6083,65 @@ local function handleAntiLagDescendant(instance)
     end
 end
 
+local function handleAntiLagLightingDescendant(instance)
+    if not isEffectiveStrictMode() or not instance or not instance.Parent then
+        return
+    end
+    if strictLightingClasses[instance.ClassName] then
+        pcall(function() instance.Enabled = false end)
+    end
+end
+
+local function isExtremePosition(pos)
+    return not isFiniteNumber(pos.X)
+        or not isFiniteNumber(pos.Y)
+        or not isFiniteNumber(pos.Z)
+        or math.abs(pos.X) > antiLagState.MaximumCoordinate
+        or math.abs(pos.Y) > antiLagState.MaximumCoordinate
+        or math.abs(pos.Z) > antiLagState.MaximumCoordinate
+end
+
+local function runAntiLagFreezeGuard()
+    if not antiLagState.Enabled and not antiLagState.StrictEnabled then return end
+    local localChar = LocalPlayer.Character
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer then
+            local char = player.Character
+            if char and char ~= localChar then
+                local root = char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart
+                if root and root:IsA("BasePart") then
+                    local ok, pos = pcall(function() return root.Position end)
+                    if ok and isExtremePosition(pos) then
+                        for _, desc in ipairs(char:GetDescendants()) do
+                            if desc:IsA("BasePart") then
+                                pcall(function()
+                                    desc.LocalTransparencyModifier = 1
+                                    desc.CastShadow = false
+                                end)
+                            elseif strictEffectClasses[desc.ClassName] then
+                                pcall(function() desc.Enabled = false end)
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+end
+
 local function updateAntiLagDescendantConnection()
     local shouldConnect = antiLagState.Enabled or antiLagState.StrictEnabled
     if shouldConnect then
         if not antiLagState.DescendantConnection then
             refreshStrictFolders()
-            local connectionRoot = workspace:FindFirstChild("Misc") or workspace
-            antiLagState.DescendantRoot = connectionRoot
-            antiLagState.DescendantConnection = connectionRoot.DescendantAdded:Connect(handleAntiLagDescendant)
+            antiLagState.DescendantRoot = workspace
+            antiLagState.DescendantConnection = workspace.DescendantAdded:Connect(handleAntiLagDescendant)
         end
-        if antiLagState.DescendantRoot ~= workspace and not antiLagState.CharactersDescendantConnection then
-            local charactersFolder = workspace:FindFirstChild("Characters")
-            if charactersFolder then
-                antiLagState.CharactersDescendantConnection = charactersFolder.DescendantAdded:Connect(handleAntiLagDescendant)
-            end
+        if not antiLagState.LightingDescendantConnection then
+            local lighting = game:GetService("Lighting")
+            antiLagState.LightingDescendantConnection = lighting.DescendantAdded:Connect(handleAntiLagLightingDescendant)
         end
+        SharedRuntime:AddJob("AntiLagFreezeGuard", "Heartbeat", 0.1, runAntiLagFreezeGuard)
     else
         if antiLagState.DescendantConnection then
             antiLagState.DescendantConnection:Disconnect()
@@ -6070,6 +6152,11 @@ local function updateAntiLagDescendantConnection()
             antiLagState.CharactersDescendantConnection:Disconnect()
             antiLagState.CharactersDescendantConnection = nil
         end
+        if antiLagState.LightingDescendantConnection then
+            antiLagState.LightingDescendantConnection:Disconnect()
+            antiLagState.LightingDescendantConnection = nil
+        end
+        SharedRuntime:RemoveJob("AntiLagFreezeGuard", "Heartbeat")
     end
 end
 
@@ -6082,7 +6169,7 @@ local function updateAntiLagAutoPanicJob()
             local deltaBlocked = currentBlocked - (antiLagState.AutoPanicLastBlocked or 0)
             antiLagState.AutoPanicLastBlocked = currentBlocked
 
-            if elapsed > 0.1 and deltaBlocked >= 15 then
+            if (elapsed > 0.1 and deltaBlocked >= 15) or elapsed > 0.15 then
                 local now = os.clock()
                 if now >= (antiLagState.AutoPanicUntil or 0) then
                     antiLagState.AutoPanicUntil = now + antiLagState.AutoPanicDuration
@@ -6118,6 +6205,18 @@ local function clearAntiLagRuntimeState()
     antiLagState.AutoPanicLastBlocked = 0
 end
 
+local function notifyAntiLagHookStatus()
+    if antiLagState.HookStatusNotified then return end
+    antiLagState.HookStatusNotified = true
+    local missing = {}
+    if not antiLagState.Installed then table.insert(missing, "Ability") end
+    if not antiLagState.ActionHookInstalled then table.insert(missing, "Action") end
+    if not antiLagState.ReplicationHookInstalled then table.insert(missing, "Replication") end
+    if #missing > 0 and Library and Library.Notify then
+        pcall(Library.Notify, Library, "防卡提示: 以下钩子未生效，已启用渲染兜底 -> " .. table.concat(missing, ", "), 5)
+    end
+end
+
 local function setAntiLagServerEnabled(enabled)
     antiLagState.Enabled = enabled == true
     if antiLagState.Enabled then
@@ -6125,6 +6224,7 @@ local function setAntiLagServerEnabled(enabled)
             pcall(installAntiLagServer)
             updateAntiLagDescendantConnection()
             updateAntiLagAutoPanicJob()
+            notifyAntiLagHookStatus()
         end)
     else
         updateAntiLagAutoPanicJob()
@@ -6143,6 +6243,7 @@ local function setAntiLagServerV2Enabled(enabled)
             updateAntiLagAutoPanicJob()
             updateAntiLagDescendantConnection()
             clearStrictTransientFolders()
+            notifyAntiLagHookStatus()
         end)
     else
         updateAntiLagAutoPanicJob()
@@ -7293,17 +7394,17 @@ function AbilitySpamModule:UseAbility4(target, currentCharacter)
     return true
 end
 
-function AbilitySpamModule:UseAllAbilities(target, currentCharacter)
+function AbilitySpamModule:UseAllAbilities(target, currentCharacter, forceAll)
     currentCharacter = currentCharacter or self:GetCurrentCharacter()
     target = target or self:FindNearestTarget()
     if not target then return false end
 
     self:UseAbility1(target, currentCharacter)
-    if not self.enabled then return true end
+    if not forceAll and not self.enabled then return true end
     self:UseAbility2(target, currentCharacter)
-    if not self.enabled then return true end
+    if not forceAll and not self.enabled then return true end
     self:UseAbility3(target, currentCharacter)
-    if not self.enabled then return true end
+    if not forceAll and not self.enabled then return true end
     self:UseAbility4(target, currentCharacter)
     return true
 end
@@ -7500,6 +7601,7 @@ do
         Delay = 0.01,
         Burst = 2,
         IgnoreStates = true,
+        MixAbilities = false,
         HitBuffer = {},
     }
 
@@ -7570,47 +7672,14 @@ do
         local localChar = localData and localData.Character
         local localRoot = localData and localData.Root
         local localHum = localData and localData.Humanoid
-        if not localChar or not localRoot or not localHum or localHum.Health <= 0 then
+        if not localChar or not localRoot or not localHum or SharedRuntime:GetCharacterHealth(localData) <= 0 then
             return
         end
 
         local targets, nearest = collectOmegaTargets(localChar, localRoot.Position, OmegaState.Range * OmegaState.Range)
         if #targets == 0 then return end
 
-        local charName = SharedRuntime:GetLocalCharacterName()
-        local charFolder = charName and RemoteCache.CharactersFolder and RemoteCache.CharactersFolder:FindFirstChild(charName)
-        local wallCombo = charFolder and charFolder:FindFirstChild("WallCombo")
-        local remoteLib = RemoteCache.RemoteLibrary
-
-        -- Engine A: Dash sync + WallCombo AOE 500x HitCharacters
-        if remoteLib and type(remoteLib.Send) == "function" then
-            pcall(remoteLib.Send, "Dash", localRoot.CFrame, "L", 1)
-        end
-
-        if wallCombo and RemoteCache.AbilitiesRemote and RemoteCache.CombatRemote then
-            local hitBuf = OmegaState.HitBuffer
-            table.clear(hitBuf)
-            for i = 1, #targets do
-                local t = targets[i]
-                local reps = getKillAuraRepetitions(charName, t.HP, t.MaxHP)
-                for _ = 1, reps do
-                    hitBuf[#hitBuf + 1] = t.Character
-                end
-            end
-            if #hitBuf > 0 then
-                CallWithIdentity(5, function()
-                    RemoteCache.AbilitiesRemote:FireServer(wallCombo, 69)
-                    RemoteCache.CombatRemote:FireServer(wallCombo, "", 4, 69, {
-                        BestHitCharacter = nearest and nearest.Character or nil,
-                        HitCharacters = hitBuf,
-                        Ignore = {},
-                        Actions = {},
-                    })
-                end)
-            end
-        end
-
-        -- Engine B: KillAura V2 SlamDown Instakill multi-stage on all targets
+        -- Primary Engine: KillAura V2 SlamDown Instakill multi-stage on all targets (cleanly cancels itself)
         if type(KillAuraConfig.V2Attack) == "function" then
             for i = 1, #targets do
                 if not OmegaState.Enabled then break end
@@ -7618,27 +7687,32 @@ do
             end
         end
 
-        -- Engine C & D: WallCombo Method 1 + AbilitySpam All (1~4) on nearest target
-        if nearest then
-            CallWithIdentity(5, function()
-                pcall(wallcomboMethod1)
-            end)
+        -- Optional Secondary Burst: AbilitySpam (1~4) + WallCombo Method 1 with immediate cancel
+        if OmegaState.MixAbilities and nearest then
+            local charName = SharedRuntime:GetLocalCharacterName()
+            local charFolder = charName and RemoteCache.CharactersFolder and RemoteCache.CharactersFolder:FindFirstChild(charName)
+            local wallCombo = charFolder and charFolder:FindFirstChild("WallCombo")
+
             if AbilitySpamModule:EnsureRemotes() and charName then
                 pcall(function()
-                    AbilitySpamModule:UseAllAbilities(nearest, charName)
+                    AbilitySpamModule:UseAllAbilities(nearest, charName, true)
                     if AbilitySpamModule.AbilityCanceledRemote then
                         CallWithIdentity(5, function()
                             for idx = 1, 4 do
                                 local ab = AbilitySpamModule:GetAbilityPath(charName, idx)
                                 if ab then AbilitySpamModule.AbilityCanceledRemote:FireServer(ab) end
                             end
-                            if wallCombo then
-                                AbilitySpamModule.AbilityCanceledRemote:FireServer(wallCombo)
-                            end
                         end)
                     end
                 end)
             end
+
+            CallWithIdentity(5, function()
+                pcall(wallcomboMethod1)
+                if wallCombo and AbilitySpamModule.AbilityCanceledRemote then
+                    pcall(AbilitySpamModule.AbilityCanceledRemote.FireServer, AbilitySpamModule.AbilityCanceledRemote, wallCombo)
+                end
+            end)
         end
     end
 
@@ -7695,6 +7769,14 @@ do
         Default = true,
         Callback = function(Value)
             OmegaState.IgnoreStates = Value == true
+        end,
+    })
+
+    Groups.RageOmega:AddToggle("OmegaMixAbilitiesToggle", {
+        Text = "混发 1~4 技能与组合墙 (易抢占可关)",
+        Default = false,
+        Callback = function(Value)
+            OmegaState.MixAbilities = Value == true
         end,
     })
 
@@ -8156,9 +8238,22 @@ do
             end
         end)
 
+    local function getActiveFarmTarget()
+        if selectedFarmPlayer and selectedFarmPlayer.Parent then
+            return selectedFarmPlayer
+        end
+        local name = PlayerDropdown and PlayerDropdown.Value
+        if name and name ~= "No players" then
+            selectedFarmPlayer = getPlayerByName(name)
+            return selectedFarmPlayer
+        end
+        return nil
+    end
+
     Groups.FarmPlayerTeleport:AddButton("传送指定玩家", function()
-            if selectedFarmPlayer then
-                teleportExact(selectedFarmPlayer)
+            local target = getActiveFarmTarget()
+            if target then
+                teleportExact(target)
             end
         end)
 
@@ -8170,8 +8265,9 @@ do
             if Value then
                 SharedRuntime:AddJob("FarmLoopTeleport", "Heartbeat", 1 / 30, function()
                     if not farmLoopEnabled then return end
-                    if selectedFarmPlayer and selectedFarmPlayer.Parent then
-                        teleportExact(selectedFarmPlayer)
+                    local target = getActiveFarmTarget()
+                    if target then
+                        teleportExact(target)
                     end
                 end)
             else
@@ -8833,11 +8929,13 @@ do
         LastDashConnectAttempt = 0,
         LastRagdollLoadAttempt = 0,
         RenderAccumulator = 0,
-        RenderInterval = 1 / 20,
+        RenderInterval = 0,
         EvasiveBaseCooldown = 25,
-        RagdollOffset = Vector3.new(0, 3.5, 0),
-        EvasiveOffset = Vector3.new(0, 5.25, 0),
-        StateOffset = Vector3.new(0, 7.0, 0),
+        RagdollOffset = Vector3.new(0, 1.8, 0),
+        EvasiveOffset = Vector3.new(0, 3.2, 0),
+        StateOffset = Vector3.new(0, 4.6, 0),
+        ScreenYAdjust = 0,
+        UseGuiInset = true,
     }
 
     local function disconnect(connection)
@@ -9104,17 +9202,24 @@ do
             return
         end
 
-        local screenPosition, onScreen = camera:WorldToViewportPoint(root.Position + self.RagdollOffset)
+        local anchor = (character and character:FindFirstChild("Head")) or root
+        local screenPosition, onScreen = camera:WorldToViewportPoint(anchor.Position + self.RagdollOffset)
         if not onScreen or screenPosition.Z <= 0 then
             text.Visible = false
             return
+        end
+
+        local insetY = 0
+        if self.UseGuiInset then
+            local okInset, inset = pcall(function() return game:GetService("GuiService"):GetGuiInset() end)
+            if okInset and inset then insetY = inset.Y end
         end
 
         local remaining = endTime - now
         local duration = math.max(endTime - startTime, 0.001)
         text.Text = string.format("Ragdoll: %.1fs", remaining)
         text.Color = getRagdollColor(remaining / duration)
-        text.Position = Vector2.new(screenPosition.X, screenPosition.Y)
+        text.Position = Vector2.new(screenPosition.X, screenPosition.Y - insetY + self.ScreenYAdjust)
         text.Visible = true
     end
 
@@ -9138,10 +9243,18 @@ do
             return
         end
 
-        local screenPosition, onScreen = camera:WorldToViewportPoint(root.Position + self.EvasiveOffset)
+        local char = data.Character or player.Character
+        local anchor = (char and char:FindFirstChild("Head")) or root
+        local screenPosition, onScreen = camera:WorldToViewportPoint(anchor.Position + self.EvasiveOffset)
         if not onScreen or screenPosition.Z <= 0 then
             text.Visible = false
             return
+        end
+
+        local insetY = 0
+        if self.UseGuiInset then
+            local okInset, inset = pcall(function() return game:GetService("GuiService"):GetGuiInset() end)
+            if okInset and inset then insetY = inset.Y end
         end
 
         if remaining > 0 then
@@ -9151,7 +9264,7 @@ do
             text.Text = "Evasive: READY"
             text.Color = Color3.fromRGB(100, 200, 255)
         end
-        text.Position = Vector2.new(screenPosition.X, screenPosition.Y)
+        text.Position = Vector2.new(screenPosition.X, screenPosition.Y - insetY + self.ScreenYAdjust)
         text.Visible = true
     end
 
@@ -9246,10 +9359,17 @@ do
         local text = data.StateText
         if not text or not character then return end
 
-        local screenPosition, onScreen = camera:WorldToViewportPoint(root.Position + self.StateOffset)
+        local anchor = (character and character:FindFirstChild("Head")) or root
+        local screenPosition, onScreen = camera:WorldToViewportPoint(anchor.Position + self.StateOffset)
         if not onScreen or screenPosition.Z <= 0 then
             text.Visible = false
             return
+        end
+
+        local insetY = 0
+        if self.UseGuiInset then
+            local okInset, inset = pcall(function() return game:GetService("GuiService"):GetGuiInset() end)
+            if okInset and inset then insetY = inset.Y end
         end
 
         local tags = {}
@@ -9268,7 +9388,7 @@ do
 
         text.Text = string.format("%d%%%s", pct, tagStr)
         text.Color = #tags > 0 and Color3.fromRGB(255, 110, 110) or Color3.fromRGB(160, 240, 180)
-        text.Position = Vector2.new(screenPosition.X, screenPosition.Y)
+        text.Position = Vector2.new(screenPosition.X, screenPosition.Y - insetY + self.ScreenYAdjust)
         text.Visible = true
     end
 
@@ -9366,6 +9486,26 @@ do
         Default = false,
         Callback = function(value)
             runtime:SetStateEnabled(value)
+        end,
+    })
+
+    Groups.MiscESP:AddToggle("ESPGuiInsetToggle", {
+        Text = "自动修正顶部栏偏移 (GuiInset)",
+        Default = true,
+        Callback = function(value)
+            runtime.UseGuiInset = value == true
+        end,
+    })
+
+    Groups.MiscESP:AddSlider("ESPYAdjustSlider", {
+        Text = "ESP 垂直微调 (像素)",
+        Default = 0,
+        Min = -80,
+        Max = 80,
+        Rounding = 0,
+        Suffix = " px",
+        Callback = function(value)
+            runtime.ScreenYAdjust = tonumber(value) or 0
         end,
     })
 
