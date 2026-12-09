@@ -1883,6 +1883,8 @@ local KillAuraConfig = {
     SkipBlocking = false,
     AutoEscapeActive = false,
     Whitelist = {},
+    V2BlacklistOnly = false,
+    V2Blacklist = {},
     KillAuraLoop = nil,
     AttackLoop = nil,
     FriendCache = {},
@@ -3296,6 +3298,11 @@ do
             return false
         end
 
+        if KillAuraConfig.V2BlacklistOnly
+            and not (player and KillAuraConfig.V2Blacklist and KillAuraConfig.V2Blacklist[player.Name]) then
+            return false
+        end
+
         return isValidKillAuraTarget(
             player,
             targetData,
@@ -3322,7 +3329,9 @@ do
         local rootPosition = root.Position
         for index = 1, #SharedRuntime.PlayerOrder do
             local player = SharedRuntime.PlayerOrder[index]
-            local targetData = player ~= LocalPlayer and SharedRuntime:GetCharacterData(player) or nil
+            local blacklistAllowed = not KillAuraConfig.V2BlacklistOnly
+                or (player and KillAuraConfig.V2Blacklist and KillAuraConfig.V2Blacklist[player.Name])
+            local targetData = (blacklistAllowed and player ~= LocalPlayer) and SharedRuntime:GetCharacterData(player) or nil
             local valid, health = isValidKillAuraTarget(
                 player,
                 targetData,
@@ -3644,6 +3653,71 @@ do
             runtime.Delay = math.max((tonumber(value) or 30) / 1000, 0.01)
         end,
     })
+
+    local function getV2BlacklistPlayers()
+        local list = {}
+        for _, player in ipairs(Players:GetPlayers()) do
+            if player ~= LocalPlayer then
+                list[#list + 1] = player.Name
+            end
+        end
+        table.sort(list)
+        if #list == 0 then
+            list[1] = "No players"
+        end
+        return list
+    end
+
+    Groups.RageKillAura:AddToggle("KillAuraV2BlacklistToggle", {
+        Text = "V2 仅攻击黑名单",
+        Default = false,
+        Callback = function(value)
+            KillAuraConfig.V2BlacklistOnly = value == true
+            runtime.NextTargetScan = 0
+            runtime.CurrentTarget = nil
+            runtime.CurrentTargetData = nil
+            runtime.CurrentTargetPlayer = nil
+            table.clear(runtime.CurrentTargets)
+        end,
+    })
+
+    local KillAuraV2BlacklistDropdown = Groups.RageKillAura:AddDropdown("KillAuraV2BlacklistDropdown", {
+        Text = "V2 黑名单目标",
+        Values = getV2BlacklistPlayers(),
+        Multi = true,
+        Default = {},
+        Searchable = true,
+        Callback = function(value)
+            KillAuraConfig.V2Blacklist = {}
+            if type(value) == "table" then
+                for name, selected in pairs(value) do
+                    if selected and name ~= "No players" then
+                        KillAuraConfig.V2Blacklist[name] = true
+                    end
+                end
+            end
+            runtime.NextTargetScan = 0
+            runtime.CurrentTarget = nil
+            runtime.CurrentTargetData = nil
+            runtime.CurrentTargetPlayer = nil
+            table.clear(runtime.CurrentTargets)
+        end,
+    })
+
+    local function refreshV2BlacklistDropdown()
+        if not KillAuraV2BlacklistDropdown then return end
+        local list = getV2BlacklistPlayers()
+        KillAuraV2BlacklistDropdown:SetValues(list)
+        KillAuraV2BlacklistDropdown:SetValue(KillAuraConfig.V2Blacklist)
+    end
+
+    Library:GiveSignal(Players.PlayerAdded:Connect(function()
+        task.defer(refreshV2BlacklistDropdown)
+    end))
+
+    Library:GiveSignal(Players.PlayerRemoving:Connect(function()
+        task.defer(refreshV2BlacklistDropdown)
+    end))
 
     Library:OnUnload(function()
         runtime:Stop()
