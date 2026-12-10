@@ -3981,8 +3981,10 @@ do
             if GodModeState.V3AntiLock and type(SharedRuntime.SetInvisible) == "function" then
                 pcall(SharedRuntime.SetInvisible, true)
             end
-            runGodModeV3Step()
-            SharedRuntime:AddJob("GodModeV3", "Heartbeat", 0, runGodModeV3Step)
+            pcall(runGodModeV3Step)
+            SharedRuntime:AddJob("GodModeV3", "Heartbeat", 0, function()
+                pcall(runGodModeV3Step)
+            end)
         else
             SharedRuntime:RemoveJob("GodModeV3", "Heartbeat")
             local invisToggle = Library.Toggles and Library.Toggles.InvisibilityToggle
@@ -5434,6 +5436,10 @@ end
 antiLagState.Version = 13
 antiLagState.Enabled = false
 antiLagState.StrictEnabled = false
+antiLagState.SafeModeEnabled = false
+antiLagState.DescendantBurstClock = 0
+antiLagState.DescendantBurstCount = 0
+antiLagState.MaximumDescendantsPerFrame = 120
 antiLagState.MinimumAbilityInterval = 2.5
 antiLagState.MinimumDashInterval = 0.75
 antiLagState.DashBurstWindow = 0.5
@@ -5510,7 +5516,7 @@ local strictLightingClasses = {
 }
 
 local function isEffectiveStrictMode(now)
-    if antiLagState.StrictEnabled then
+    if antiLagState.StrictEnabled or antiLagState.SafeModeEnabled then
         return true
     end
     if antiLagState.Enabled and antiLagState.AutoPanicEnabled then
@@ -6119,14 +6125,20 @@ local function installAntiLagServer()
                 if blocker and blocker(sourceCharacter, abilityModule, actionId) then
                     return nil
                 end
-                return originalRun(sourceCharacter, abilityModule, actionId, ...)
+                if type(originalRun) == "function" then
+                    return originalRun(sourceCharacter, abilityModule, actionId, ...)
+                end
+                return nil
             end
             local wrapper = function(sourceCharacter, abilityModule, actionId, ...)
                 return protectedWrapper(sourceCharacter, abilityModule, actionId, ...)
             end
-            originalRun = hookfunction(abilityRuntime.Run, newcclosure and newcclosure(wrapper) or wrapper)
-            antiLagState.OriginalRun = originalRun
-            antiLagState.Installed = true
+            local hookOk, hookedOriginal = pcall(hookfunction, abilityRuntime.Run, newcclosure and newcclosure(wrapper) or wrapper)
+            if hookOk and type(hookedOriginal) == "function" then
+                originalRun = hookedOriginal
+                antiLagState.OriginalRun = originalRun
+                antiLagState.Installed = true
+            end
         end
     end
 
@@ -6200,7 +6212,31 @@ local function installAntiLagServer()
 end
 
 local function handleAntiLagDescendant(instance)
+    if not instance or not instance.Parent then
+        return
+    end
     if isLocalPlayerDescendant(instance) then
+        return
+    end
+
+    local now = os.clock()
+    if now - (antiLagState.DescendantBurstClock or 0) > 0.016 then
+        antiLagState.DescendantBurstClock = now
+        antiLagState.DescendantBurstCount = 1
+    else
+        antiLagState.DescendantBurstCount = (antiLagState.DescendantBurstCount or 0) + 1
+    end
+
+    if antiLagState.DescendantBurstCount > (antiLagState.MaximumDescendantsPerFrame or 120) then
+        local cls = instance.ClassName
+        if strictEffectClasses[cls] then
+            pcall(function() instance.Enabled = false end)
+        elseif instance:IsA("Sound") then
+            pcall(function()
+                instance.Playing = false
+                instance.Volume = 0
+            end)
+        end
         return
     end
 
@@ -6248,7 +6284,7 @@ local function isExtremePosition(pos)
 end
 
 local function runAntiLagFreezeGuard()
-    if not antiLagState.Enabled and not antiLagState.StrictEnabled then return end
+    if not antiLagState.Enabled and not antiLagState.StrictEnabled and not antiLagState.SafeModeEnabled then return end
     local localChar = LocalPlayer.Character
     for _, player in ipairs(Players:GetPlayers()) do
         if player ~= LocalPlayer then
@@ -6276,7 +6312,7 @@ local function runAntiLagFreezeGuard()
 end
 
 local function updateAntiLagDescendantConnection()
-    local shouldConnect = antiLagState.Enabled or antiLagState.StrictEnabled
+    local shouldConnect = antiLagState.Enabled or antiLagState.StrictEnabled or antiLagState.SafeModeEnabled
     if shouldConnect then
         if not antiLagState.DescendantConnection then
             refreshStrictFolders()
@@ -6400,7 +6436,7 @@ local function setAntiLagServerV2Enabled(enabled)
             notifyAntiLagHookStatus()
         end)
     else
-        if antiLagState.SavedGlobalShadows ~= nil then
+        if not antiLagState.SafeModeEnabled and antiLagState.SavedGlobalShadows ~= nil then
             local savedShadows = antiLagState.SavedGlobalShadows
             antiLagState.SavedGlobalShadows = nil
             pcall(function()
@@ -6409,7 +6445,35 @@ local function setAntiLagServerV2Enabled(enabled)
         end
         updateAntiLagAutoPanicJob()
         updateAntiLagDescendantConnection()
-        if not antiLagState.Enabled then
+        if not antiLagState.Enabled and not antiLagState.SafeModeEnabled then
+            clearAntiLagRuntimeState()
+        end
+    end
+end
+
+local function setAntiLagSafeModeEnabled(enabled)
+    antiLagState.SafeModeEnabled = enabled == true
+    if antiLagState.SafeModeEnabled then
+        if antiLagState.SavedGlobalShadows == nil then
+            pcall(function()
+                antiLagState.SavedGlobalShadows = Lighting.GlobalShadows
+            end)
+        end
+        pcall(function()
+            Lighting.GlobalShadows = false
+        end)
+        updateAntiLagDescendantConnection()
+        task.spawn(clearStrictTransientFolders)
+    else
+        if not antiLagState.StrictEnabled and antiLagState.SavedGlobalShadows ~= nil then
+            local savedShadows = antiLagState.SavedGlobalShadows
+            antiLagState.SavedGlobalShadows = nil
+            pcall(function()
+                Lighting.GlobalShadows = savedShadows
+            end)
+        end
+        updateAntiLagDescendantConnection()
+        if not antiLagState.Enabled and not antiLagState.StrictEnabled then
             clearAntiLagRuntimeState()
         end
     end
@@ -6417,10 +6481,12 @@ end
 
 antiLagState.SetEnabled = setAntiLagServerEnabled
 antiLagState.SetStrictEnabled = setAntiLagServerV2Enabled
+antiLagState.SetSafeModeEnabled = setAntiLagSafeModeEnabled
 
 Library:OnUnload(function()
     antiLagState.Enabled = false
     antiLagState.StrictEnabled = false
+    antiLagState.SafeModeEnabled = false
     if antiLagState.SavedGlobalShadows ~= nil then
         local savedShadows = antiLagState.SavedGlobalShadows
         antiLagState.SavedGlobalShadows = nil
@@ -6454,6 +6520,18 @@ Groups.RageAntiLag:AddToggle("AntiLagServerV2Toggle", {
         local state = environment.__ServerLagGuardState
         if state and state.SetStrictEnabled then
             state.SetStrictEnabled(Value)
+        end
+    end,
+})
+
+Groups.RageAntiLag:AddToggle("AntiLagSafeModeToggle", {
+    Text = "安全防卡 (无钩子防掉线)",
+    Default = false,
+    Callback = function(Value)
+        local environment = getgenv and getgenv() or _G
+        local state = environment.__ServerLagGuardState
+        if state and state.SetSafeModeEnabled then
+            state.SetSafeModeEnabled(Value)
         end
     end,
 })
@@ -6663,11 +6741,12 @@ do
         if shouldRun and not VoidDefenseState.Unloaded then
             if not VoidDefenseState.RenderConn then
                 VoidDefenseState.RenderConn = RunService.RenderStepped:Connect(function()
-                    restoreFromVoid()
+                    pcall(restoreFromVoid)
                 end)
             end
             if not VoidDefenseState.HeartbeatConn then
                 VoidDefenseState.HeartbeatConn = RunService.Heartbeat:Connect(function()
+                    local ok, err = pcall(function()
                     local char, root, hum, health = getLocalCharParts()
                     if not char or not root or not hum or health <= 0 or char:GetAttribute("Cutscene") ~= nil then
                         restoreFromVoid()
@@ -6716,6 +6795,7 @@ do
                     else
                         restoreFromVoid()
                     end
+                    end)
                 end)
             end
             if not VoidDefenseState.InputConn then
@@ -9449,19 +9529,27 @@ do
 
     local function removeDrawing(drawing)
         if drawing then
-            drawing.Visible = false
+            pcall(function() drawing.Visible = false end)
             pcall(drawing.Remove, drawing)
         end
     end
 
     local function createText(size)
-        local text = Drawing.new("Text")
-        text.Center = true
-        text.Size = size
-        text.Font = 3
-        text.Outline = true
-        text.OutlineColor = Color3.new(0, 0, 0)
-        text.Visible = false
+        if not Drawing or type(Drawing.new) ~= "function" then
+            return nil
+        end
+        local ok, text = pcall(Drawing.new, "Text")
+        if not ok or not text then
+            return nil
+        end
+        pcall(function()
+            text.Center = true
+            text.Size = size
+            text.Font = 3
+            text.Outline = true
+            text.OutlineColor = Color3.new(0, 0, 0)
+            text.Visible = false
+        end)
         return text
     end
 
