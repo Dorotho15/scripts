@@ -13,8 +13,6 @@ do
     end
 end
 
-loadstring(game:HttpGet("https://eltonshub-loader.netlify.app/Bypass.lua"))()
-
 if not game:IsLoaded() then
     game.Loaded:Wait()
 end
@@ -42,7 +40,6 @@ do
     local TechUI = {
         Unloaded = false,
         IsMobile = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled,
-        ShowCustomCursor = false,
         ToggleKeybind = nil,
         Toggles = {},
         Options = {},
@@ -1855,6 +1852,7 @@ local Groups = {
     RageWallCombo = TabPages.Rage:AddGroupbox({ Side = "Left", Name = "组合墙", PopOut = false }),
     RageSpamAbility = TabPages.Rage:AddGroupbox({ Side = "Right", Name = "延迟/重复攻击", PopOut = false }),
     RageOmega = TabPages.Rage:AddGroupbox({ Side = "Left", Name = "终极狂暴攻击 (全引擎合击)", PopOut = false }),
+    RageSameFrameAbility = TabPages.Rage:AddGroupbox({ Side = "Right", Name = "单帧多技能连发", PopOut = false }),
     FarmPlayerTeleport = TabPages.Farm:AddGroupbox({ Side = "Left", Name = "传送服务器玩家", PopOut = false }),
     FarmAutoFarm = TabPages.Farm:AddGroupbox({ Side = "Right", Name = "杀戮全图", PopOut = false }),
     FarmServerHop = TabPages.Farm:AddGroupbox({ Side = "Left", Name = "自动切换服务器", PopOut = false }),
@@ -2190,13 +2188,26 @@ end
 function SharedRuntime:_EnsureScheduler(mode)
     if self.SchedulerConnections[mode] then return end
     local signal = mode == "Render" and RunService.RenderStepped or RunService.Heartbeat
+    local snapshot = {}
     self.SchedulerConnections[mode] = signal:Connect(function(deltaTime)
-        for _, job in pairs(self.SchedulerJobs[mode]) do
-            job.Elapsed = job.Elapsed + deltaTime
-            if job.Interval <= 0 or job.Elapsed >= job.Interval then
-                local elapsed = job.Elapsed
-                job.Elapsed = 0
-                pcall(job.Callback, elapsed)
+        local jobs = self.SchedulerJobs[mode]
+        local count = 0
+        for _, job in pairs(jobs) do
+            count = count + 1
+            snapshot[count] = job
+        end
+        for i = count + 1, #snapshot do
+            snapshot[i] = nil
+        end
+        for i = 1, count do
+            local job = snapshot[i]
+            if job then
+                job.Elapsed = job.Elapsed + deltaTime
+                if job.Interval <= 0 or job.Elapsed >= job.Interval then
+                    local elapsed = job.Elapsed
+                    job.Elapsed = 0
+                    pcall(job.Callback, elapsed)
+                end
             end
         end
     end)
@@ -2689,79 +2700,6 @@ local function stopKillAuraAttack()
     KillAuraConfig.CachedCharacter = nil
     table.clear(KillAuraConfig.CachedTargets)
     table.clear(KillAuraConfig.HitBuffer)
-end
-
-do
-    local runtime = {
-        Enabled = false,
-        Thread = nil,
-        Interval = 0.03,
-    }
-
-    function runtime:Execute()
-        local localData = SharedRuntime:GetCharacterData(LocalPlayer)
-        local character = localData and localData.Character
-        local health = SharedRuntime:GetCharacterHealth(localData)
-        if not character or health <= 0 then return end
-
-        local characterName = SharedRuntime:GetLocalCharacterName()
-        local charactersFolder = RemoteCache.CharactersFolder
-        local characterFolder = characterName and charactersFolder
-            and charactersFolder:FindFirstChild(characterName)
-        local wallCombo = characterFolder and characterFolder:FindFirstChild("WallCombo")
-        local abilityRemote = RemoteCache.AbilitiesRemote
-        local combatRemote = RemoteCache.CombatRemote
-        if not wallCombo or not abilityRemote or not combatRemote then return end
-
-        local repetitions = characterName == "Gon" and 20 or 50
-        local hitCharacters = table.create(repetitions, character)
-
-        CallWithIdentity(5, function()
-            abilityRemote:FireServer(wallCombo, 69)
-            combatRemote:FireServer(wallCombo, "", 4, 69, {
-                BestHitCharacter = character,
-                HitCharacters = hitCharacters,
-                Ignore = {},
-                Actions = {},
-            })
-        end)
-    end
-
-    function runtime:Start()
-        if self.Thread then return end
-        self.Enabled = true
-        self.Thread = task.spawn(function()
-            while runtime.Enabled do
-                runtime:Execute()
-                task.wait(runtime.Interval)
-            end
-            runtime.Thread = nil
-        end)
-    end
-
-    function runtime:Stop()
-        self.Enabled = false
-        if self.Thread then
-            task.cancel(self.Thread)
-            self.Thread = nil
-        end
-    end
-
-    Groups.FarmAutoFarm:AddToggle("SelfKillAuraToggle", {
-        Text = "杀戮全图 v2",
-        Default = false,
-        Callback = function(value)
-            if value then
-                runtime:Start()
-            else
-                runtime:Stop()
-            end
-        end,
-    })
-
-    Library:OnUnload(function()
-        runtime:Stop()
-    end)
 end
 
 
@@ -8404,6 +8342,343 @@ do
     end)
 end
 
+do
+    local SameFrameAbilityState = {
+        Enabled = false,
+        JobName = "SameFrameAbilityBurst",
+        SelectedAbility = "All",
+        CallsPerFrame = 5,
+        Range = 100,
+        AutoCancel = true,
+        RequireTarget = true,
+        IncludeNPCs = false,
+        IgnoreFriends = false,
+        IncludeWallCombo = false,
+    }
+
+    local function findSameFrameTarget(localData)
+        local localChar = localData and localData.Character
+        local localRoot = localData and localData.Root
+        if not localChar or not localRoot then return nil end
+
+        local origin = localRoot.Position
+        local maxRange = tonumber(SameFrameAbilityState.Range) or 100
+        local shortestDistSq = maxRange * maxRange
+        local nearestTarget = nil
+
+        for index = 1, #SharedRuntime.PlayerOrder do
+            local player = SharedRuntime.PlayerOrder[index]
+            if player and player ~= LocalPlayer and player.Parent then
+                if not isRankedTeammate(player)
+                    and not (SameFrameAbilityState.IgnoreFriends and isCachedFriend(player))
+                    and not (KillAuraConfig.Whitelist and KillAuraConfig.Whitelist[player.Name]) then
+                    local data = SharedRuntime:GetCharacterData(player)
+                    local targetChar = data and data.Character
+                    local targetRoot = data and data.Root
+                    if targetChar and targetRoot and targetRoot.Parent and SharedRuntime:GetCharacterHealth(data) > 0 then
+                        local stateOk = true
+                        if KillAuraConfig.SkipBlocking and (
+                            targetChar:GetAttribute("Blocking") == true
+                            or targetChar:GetAttribute("Block") == true
+                        ) then
+                            stateOk = false
+                        elseif not KillAuraConfig.BypassStateChecks then
+                            local tc = targetChar:GetAttribute("Cutscene")
+                            local sameCs = tc == nil or tc == localChar:GetAttribute("Cutscene")
+                            local gb = targetChar:GetAttribute("Grabbed")
+                            local vo = targetChar:GetAttribute("Victim")
+                            if targetChar:GetAttribute("Ignore")
+                                or targetChar:GetAttribute("Invincible")
+                                or targetChar:GetAttribute("Grabbing")
+                                or not sameCs
+                                or (gb and gb ~= localChar.Name)
+                                or (vo and vo ~= localChar.Name) then
+                                stateOk = false
+                            end
+                        end
+
+                        if stateOk then
+                            local offset = targetRoot.Position - origin
+                            local distSq = offset:Dot(offset)
+                            if distSq < shortestDistSq then
+                                shortestDistSq = distSq
+                                nearestTarget = {
+                                    Player = player,
+                                    Character = targetChar,
+                                    HRP = targetRoot,
+                                    Name = player.Name,
+                                }
+                            end
+                        end
+                    end
+                end
+            end
+        end
+
+        if SameFrameAbilityState.IncludeNPCs then
+            local charactersFolder = workspace:FindFirstChild("Characters")
+            local npcsFolder = charactersFolder and charactersFolder:FindFirstChild("NPCs")
+            if npcsFolder then
+                for _, npc in ipairs(npcsFolder:GetChildren()) do
+                    if npc:IsA("Model") then
+                        local npcRoot = npc:FindFirstChild("HumanoidRootPart")
+                        local npcHum = npc:FindFirstChildOfClass("Humanoid")
+                        if npcRoot and npcHum then
+                            local hp = npcHum:GetAttribute("Health")
+                            if typeof(hp) ~= "number" then
+                                hp = npcHum.Health
+                            end
+                            if hp > 0 then
+                                local offset = npcRoot.Position - origin
+                                local distSq = offset:Dot(offset)
+                                if distSq < shortestDistSq then
+                                    shortestDistSq = distSq
+                                    nearestTarget = {
+                                        Player = nil,
+                                        Character = npc,
+                                        HRP = npcRoot,
+                                        Name = npc.Name,
+                                    }
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+
+        return nearestTarget
+    end
+
+    local function cancelAbilityInFrame(currentChar, abilityNumber, wallCombo)
+        local cancelRemote = AbilitySpamModule.AbilityCanceledRemote
+        if not cancelRemote then return end
+
+        CallWithIdentity(5, function()
+            if abilityNumber == "All" then
+                for idx = 1, 4 do
+                    local ab = AbilitySpamModule:GetAbilityPath(currentChar, idx)
+                    if ab then
+                        cancelRemote:FireServer(ab)
+                    end
+                end
+            else
+                local num = tonumber(abilityNumber)
+                local ab = num and AbilitySpamModule:GetAbilityPath(currentChar, num)
+                if ab then
+                    cancelRemote:FireServer(ab)
+                end
+            end
+
+            if wallCombo then
+                cancelRemote:FireServer(wallCombo)
+            end
+        end)
+    end
+
+    local function fireSingleAbilityInFrame(abilityIndex, target, currentChar, wallCombo)
+        local fired = false
+        if abilityIndex == 1 then
+            fired = AbilitySpamModule:UseAbility1(target, currentChar)
+        elseif abilityIndex == 2 then
+            fired = AbilitySpamModule:UseAbility2(target, currentChar)
+        elseif abilityIndex == 3 then
+            fired = AbilitySpamModule:UseAbility3(target, currentChar)
+        elseif abilityIndex == 4 then
+            fired = AbilitySpamModule:UseAbility4(target, currentChar)
+        end
+
+        if fired and SameFrameAbilityState.AutoCancel then
+            cancelAbilityInFrame(currentChar, abilityIndex, nil)
+        end
+        return fired
+    end
+
+    local function onSameFrameHeartbeat()
+        if not SameFrameAbilityState.Enabled then return end
+
+        local localData = SharedRuntime:GetCharacterData(LocalPlayer)
+        local localChar = localData and localData.Character
+        local localRoot = localData and localData.Root
+        if not localChar or not localRoot or SharedRuntime:GetCharacterHealth(localData) <= 0 then
+            return
+        end
+
+        if KillAuraConfig.PauseWhenControlled and (
+            localChar:GetAttribute("Ragdoll") ~= nil
+            or localChar:GetAttribute("Grabbed") ~= nil
+            or localChar:GetAttribute("Cutscene") ~= nil
+        ) then
+            return
+        end
+
+        if not AbilitySpamModule:EnsureRemotes() then
+            return
+        end
+
+        local currentChar = AbilitySpamModule:GetCurrentCharacter()
+        if not currentChar or currentChar == "Unknown" then
+            return
+        end
+
+        local target = findSameFrameTarget(localData)
+        if not target then
+            if SameFrameAbilityState.RequireTarget then
+                return
+            end
+            target = {
+                Player = LocalPlayer,
+                Character = localChar,
+                HRP = localRoot,
+                Name = LocalPlayer.Name,
+            }
+        end
+
+        local callsPerFrame = math.clamp(math.floor(tonumber(SameFrameAbilityState.CallsPerFrame) or 1), 1, 30)
+        local selection = SameFrameAbilityState.SelectedAbility
+        local wallCombo = SameFrameAbilityState.IncludeWallCombo and AbilitySpamModule:GetWallCombo(currentChar) or nil
+
+        -- 在同一帧内同步循环执行多次技能释放与取消，不进行任何 yield
+        for _ = 1, callsPerFrame do
+            if not SameFrameAbilityState.Enabled then break end
+
+            if selection == "All" then
+                for idx = 1, 4 do
+                    fireSingleAbilityInFrame(idx, target, currentChar, nil)
+                end
+            else
+                local num = tonumber(tostring(selection):match("^(%d+)"))
+                if num then
+                    fireSingleAbilityInFrame(num, target, currentChar, nil)
+                end
+            end
+
+            if wallCombo then
+                CallWithIdentity(5, function()
+                    pcall(wallcomboMethod1)
+                    if SameFrameAbilityState.AutoCancel and AbilitySpamModule.AbilityCanceledRemote then
+                        pcall(AbilitySpamModule.AbilityCanceledRemote.FireServer, AbilitySpamModule.AbilityCanceledRemote, wallCombo)
+                    end
+                end)
+            end
+        end
+    end
+
+    local function startSameFrameAbility()
+        if SameFrameAbilityState.Enabled then return end
+        SameFrameAbilityState.Enabled = true
+        SharedRuntime:AddJob(SameFrameAbilityState.JobName, "Heartbeat", 0, onSameFrameHeartbeat)
+    end
+
+    local function stopSameFrameAbility()
+        SameFrameAbilityState.Enabled = false
+        SharedRuntime:RemoveJob(SameFrameAbilityState.JobName, "Heartbeat")
+    end
+
+    local SameFrameToggle = Groups.RageSameFrameAbility:AddToggle("SameFrameAbilityToggle", {
+        Text = "启用单帧多技能连发",
+        Default = false,
+        Callback = function(Value)
+            if Value then
+                startSameFrameAbility()
+            else
+                stopSameFrameAbility()
+            end
+        end,
+    })
+
+    SameFrameToggle:AddKeyPicker("SameFrameAbilityBind", {
+        Text = "单帧多技能按键",
+        NoUI = true,
+        Mode = "Toggle",
+        Default = "None",
+        SyncToggleState = true,
+    })
+
+    Groups.RageSameFrameAbility:AddButton("重置绑定按键", function()
+        Options.SameFrameAbilityBind:SetValue({ "None", "Toggle", {} })
+    end)
+
+    local SameFrameDropdown = Groups.RageSameFrameAbility:AddDropdown("SameFrameAbilitySelection", {
+        Text = "连发技能选择",
+        Values = {"All", "1 Ability", "2 Ability", "3 Ability", "4 Ability"},
+        Multi = false,
+        Default = 1,
+    })
+
+    SameFrameDropdown:OnChanged(function(Value)
+        SameFrameAbilityState.SelectedAbility = Value
+    end)
+
+    Groups.RageSameFrameAbility:AddSlider("SameFrameCallsPerFrame", {
+        Text = "单帧释放次数",
+        Default = 5,
+        Min = 1,
+        Max = 30,
+        Rounding = 0,
+        Suffix = " 次/帧",
+        Callback = function(Value)
+            SameFrameAbilityState.CallsPerFrame = math.clamp(math.floor(tonumber(Value) or 5), 1, 30)
+        end,
+    })
+
+    Groups.RageSameFrameAbility:AddSlider("SameFrameAbilityRange", {
+        Text = "索敌范围",
+        Default = 100,
+        Min = 10,
+        Max = 500,
+        Rounding = 0,
+        Suffix = " studs",
+        Callback = function(Value)
+            SameFrameAbilityState.Range = tonumber(Value) or 100
+        end,
+    })
+
+    Groups.RageSameFrameAbility:AddToggle("SameFrameAutoCancelToggle", {
+        Text = "每次释放后立即取消 (防卡死)",
+        Default = true,
+        Callback = function(Value)
+            SameFrameAbilityState.AutoCancel = Value == true
+        end,
+    })
+
+    Groups.RageSameFrameAbility:AddToggle("SameFrameRequireTargetToggle", {
+        Text = "仅在范围内有目标时释放",
+        Default = true,
+        Callback = function(Value)
+            SameFrameAbilityState.RequireTarget = Value == true
+        end,
+    })
+
+    Groups.RageSameFrameAbility:AddToggle("SameFrameIncludeNPCToggle", {
+        Text = "包含攻击 NPC",
+        Default = false,
+        Callback = function(Value)
+            SameFrameAbilityState.IncludeNPCs = Value == true
+        end,
+    })
+
+    Groups.RageSameFrameAbility:AddToggle("SameFrameIgnoreFriendsToggle", {
+        Text = "忽略好友",
+        Default = false,
+        Callback = function(Value)
+            SameFrameAbilityState.IgnoreFriends = Value == true
+        end,
+    })
+
+    Groups.RageSameFrameAbility:AddToggle("SameFrameWallComboToggle", {
+        Text = "同帧混发组合墙",
+        Default = false,
+        Callback = function(Value)
+            SameFrameAbilityState.IncludeWallCombo = Value == true
+        end,
+    })
+
+    Library:OnUnload(function()
+        stopSameFrameAbility()
+    end)
+end
+
 -- ========== MOVEMENT TAB ==========
 local RespawnRuntime = {
     FastRespawn = false,
@@ -9390,6 +9665,8 @@ do
         "FakeLagToggle",
         "ServerPositionGhostToggle",
         "InvisibilityToggle",
+        "VoidDefenseToggle",
+        "AutoFarmToggle",
     }
 
     local function waitForCharacterValue(characterValue, expectedValue, timeout)
@@ -10346,13 +10623,6 @@ MenuGroup:AddToggle("KeybindMenuOpen", {
         Library.KeybindFrame.Visible = value
     end,
 })
-MenuGroup:AddToggle("ShowCustomCursor", {
-    Text = "自定义光标",
-    Default = Library.ShowCustomCursor,
-    Callback = function(value)
-        Library.ShowCustomCursor = value
-    end,
-})
 MenuGroup:AddDropdown("LibraryDPIScale", {
     Text = "界面缩放",
     Values = {
@@ -10363,7 +10633,7 @@ MenuGroup:AddDropdown("LibraryDPIScale", {
     Default = IsMobileDevice and 10 or 17,
     Multi = false,
     Callback = function(value)
-        Library:SetDPIScale(tonumber(value:match("%d+")) or 100)
+        Library:SetDPIScale(tonumber(tostring(value or ""):match("%d+")) or 100)
     end,
 })
 MenuGroup:AddLabel("菜单绑定"):AddKeyPicker("MenuKeybind", {
@@ -10427,8 +10697,138 @@ SaveManager:SetFolder("EltonsHub/Saves/Ultimate Battlegrounds1")
 ThemeManager:SetDefaultTheme("Material")
 ThemeManager:ApplyToTab(TabPages.Settings)
 SaveManager:BuildConfigSection(TabPages.Settings)
+-- ============================================================================
+-- COMPATIBILITY // 功能冲突协调与提示系统
+-- ============================================================================
+do
+    local toggles = Library.Toggles
+    local lastNotifyTime = {}
+
+    local function notifyOnce(key, message, duration)
+        if SharedRuntime._SuppressConflictNotify then return end
+        local now = os.clock()
+        if lastNotifyTime[key] and (now - lastNotifyTime[key] < 2.5) then
+            return
+        end
+        lastNotifyTime[key] = now
+        Library:Notify(message, duration or 4)
+    end
+
+    local function isOn(id)
+        local t = toggles and toggles[id]
+        return t ~= nil and t.Value == true
+    end
+
+    local function turnOff(id)
+        local t = toggles and toggles[id]
+        if t and t.Value == true then
+            pcall(t.SetValue, t, false)
+            return true
+        end
+        return false
+    end
+
+    local exclusiveGroups = {
+        {
+            Ids = { "SpamAbilityToggle", "OmegaOverdriveToggle", "SameFrameAbilityToggle" },
+            Message = "兼容处理: 延迟攻击 / 终极狂暴 / 单帧连发共用技能通道，已自动关闭冲突模块",
+        },
+        {
+            Ids = { "AutoFarmToggle", "FarmLoopToggle" },
+            Message = "兼容处理: 杀戮全图与循环传送均会持续覆盖位置，已自动关闭冲突项",
+        },
+        {
+            Ids = { "LagServerToggle", "ServerLagV3Toggle" },
+            Message = "兼容处理: 卡服 V1 与卡服 V2 无需同时开启，已自动关闭另一项",
+        },
+    }
+
+    local function anyOn(list)
+        for _, id in ipairs(list) do
+            if isOn(id) then return true end
+        end
+        return false
+    end
+
+    function SharedRuntime:ResolveConflicts(sourceId)
+        if Library.Unloaded or self._ResolvingConflict then return end
+        if not isOn(sourceId) then return end
+        self._ResolvingConflict = true
+
+        pcall(function()
+            -- 1. 硬冲突自动互斥
+            for _, group in ipairs(exclusiveGroups) do
+                local inGroup = false
+                for _, id in ipairs(group.Ids) do
+                    if id == sourceId then
+                        inGroup = true
+                        break
+                    end
+                end
+                if inGroup then
+                    local closedAny = false
+                    for _, id in ipairs(group.Ids) do
+                        if id ~= sourceId and turnOff(id) then
+                            closedAny = true
+                        end
+                    end
+                    if closedAny then
+                        notifyOnce("excl_" .. group.Ids[1], group.Message, 4)
+                    end
+                end
+            end
+
+            -- 2. 软冲突 / 无法完美兼容时给出使用提示
+            if (sourceId == "KillAuraToggle" and isOn("KillAuraV2Toggle"))
+                or (sourceId == "KillAuraV2Toggle" and isOn("KillAuraToggle")) then
+                notifyOnce("ka_v1_v2", "兼容提示: 杀戮光环 V1 与 V2 同时开启会共用目标状态，建议仅保留一个", 4)
+            end
+
+            if (sourceId == "KillAuraToggle" and isOn("WallcomboToggle"))
+                or (sourceId == "WallcomboToggle" and isOn("KillAuraToggle")) then
+                notifyOnce("ka_wc", "兼容提示: 杀戮光环与组合墙同时开启可能互相覆盖 WallCombo 动作", 4)
+            end
+
+            if (sourceId == "AutoFarmToggle" and (isOn("VoidDefenseToggle") or isOn("ServerLagV3Toggle")))
+                or ((sourceId == "VoidDefenseToggle" or sourceId == "ServerLagV3Toggle") and isOn("AutoFarmToggle")) then
+                notifyOnce("farm_pos", "兼容提示: 杀戮全图与卡虚空/卡服V2同时开启会导致坐标拉扯，无法完美兼容", 4.5)
+            end
+
+            local antiLagIds = { "AntiLagServerToggle", "AntiLagServerV2Toggle", "AntiLagSafeModeToggle" }
+            local lagIds = { "LagServerToggle", "ServerLagV3Toggle" }
+            if (table.find(antiLagIds, sourceId) and anyOn(lagIds))
+                or (table.find(lagIds, sourceId) and anyOn(antiLagIds)) then
+                notifyOnce("lag_antilag", "兼容提示: 防卡与卡服模块同时开启时，防卡会抑制同步与特效，可能影响效果", 4.5)
+            end
+
+            if sourceId == "GodModeV3Toggle" and (isOn("GodModeToggle") or isOn("AutoTargetToggle")) then
+                notifyOnce("gm_v3", "兼容提示: 上帝模式 V3 已包含双同步防护，无需同时开启上帝模式 1/2", 4)
+            end
+
+            if (sourceId == "AntiVoidToggle" and isOn("VoidDefenseToggle"))
+                or (sourceId == "VoidDefenseToggle" and isOn("AntiVoidToggle")) then
+                notifyOnce("void_antivoid", "兼容提示: 卡虚空防御与自动防掉虚空同时开启时，建议将虚空深度保持在 450 以内", 4)
+            end
+        end)
+
+        self._ResolvingConflict = false
+    end
+
+    for id, toggle in pairs(toggles) do
+        if type(toggle) == "table" and type(toggle.OnChanged) == "function" then
+            toggle:OnChanged(function(val)
+                if val == true then
+                    SharedRuntime:ResolveConflicts(id)
+                end
+            end)
+        end
+    end
+end
+
 TabPages.Rage:Show()
+SharedRuntime._SuppressConflictNotify = true
 SaveManager:LoadAutoloadConfig()
+SharedRuntime._SuppressConflictNotify = false
 if Library.Toggles.AutoLoadScript then
     Library.Toggles.AutoLoadScript:SetValue(readAutoLoadState())
 end
